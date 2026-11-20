@@ -373,7 +373,9 @@ static int ntlm_encode_field(struct wire_field_hdr *hdr,
         return ERR_ENCODE;
     }
 
-    memcpy(&buffer->data[*data_offs], field->data, field->length);
+    if (field->length) {
+        memcpy(&buffer->data[*data_offs], field->data, field->length);
+    }
     hdr->len = htole16(field->length);
     hdr->max_len = hdr->len;
     hdr->offset = htole32(*data_offs);

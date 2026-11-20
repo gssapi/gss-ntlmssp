@@ -299,7 +299,9 @@ int ntlmv2_compute_nt_response(struct ntlm_key *ntlmv2_key,
     r->hi_resp_version = 1;
     r->timestamp = htole64(timestamp);
     memcpy(r->client_chal, client_chal, 8);
-    memcpy(r->target_info, target_info->data, target_info->length);
+    if (target_info->length) {
+        memcpy(r->target_info, target_info->data, target_info->length);
+    }
 
     /* use nt_resp as a buffer to calculate the NT proof as they share
      * the cli_chal part */
