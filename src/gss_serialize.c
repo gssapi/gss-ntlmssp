@@ -277,9 +277,14 @@ static int export_keys(struct export_state *state,
     }
 
     if (keys->seal_handle) {
+        /* buf is an upper bound, RC4_EXPORT() returns in out.length how
+         * much of it it actually filled in (258 * sizeof(RC4_INT), which
+         * is smaller than buf where RC4_INT is a single byte). Export only
+         * that, or the token carries uninitialized stack bytes and the
+         * blob no longer has the length RC4_IMPORT() expects. */
         ret = RC4_EXPORT(keys->seal_handle, &out);
         if (ret) return ret;
-        ret = export_data_buffer(state, buf, sizeof(buf),
+        ret = export_data_buffer(state, out.data, out.length,
                                  &exp_keys->rc4_state);
         safezero(buf, sizeof(buf));
         if (ret) return ret;
