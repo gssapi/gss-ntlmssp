@@ -115,6 +115,17 @@ uint32_t gssntlm_init_sec_context(uint32_t *minor_status,
 
         ctx->gss_flags = req_flags;
 
+        /* ret_flags (and gss_inquire_context()) must report the services the
+         * context really provides, so drop the requests for services this
+         * mechanism never implements instead of echoing them back: NTLM
+         * delegates no credentials, does not authenticate the acceptor to
+         * the initiator, and refuses per message tokens until the context
+         * is established. */
+        ctx->gss_flags &= ~(GSS_C_DELEG_FLAG |
+                            GSS_C_DELEG_POLICY_FLAG |
+                            GSS_C_MUTUAL_FLAG |
+                            GSS_C_PROT_READY_FLAG);
+
         ctx->neg_flags = NTLMSSP_DEFAULT_CLIENT_FLAGS;
         /* override neg_flags default if requested */
         if (cred->neg_flags) {

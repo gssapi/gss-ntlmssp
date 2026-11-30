@@ -1566,6 +1566,9 @@ int test_gssapi_1(bool user_env_file, bool use_cb, bool no_seal, bool use_cs)
     gss_const_key_value_set_t cred_store = GSS_C_NO_CRED_STORE;
     uint32_t ssf, expect_ssf;
     uint32_t req_flags;
+    uint32_t unsupported_flags = GSS_C_DELEG_FLAG | GSS_C_DELEG_POLICY_FLAG |
+                                 GSS_C_MUTUAL_FLAG | GSS_C_PROT_READY_FLAG;
+    uint32_t ret_flags = 0;
     int conf_state;
     int ret;
 
@@ -1669,15 +1672,25 @@ int test_gssapi_1(bool user_env_file, bool use_cb, bool no_seal, bool use_cs)
     } else {
         req_flags = GSS_C_CONF_FLAG | GSS_C_INTEG_FLAG;
     }
+    /* ask for services NTLM does not implement too, they must not be
+     * reported back as available */
+    req_flags |= unsupported_flags;
 
     retmaj = gssntlm_init_sec_context(&retmin, cli_cred, &cli_ctx,
                                       gss_srvname, GSS_C_NO_OID,
                                       req_flags, 0, cbt,
                                       GSS_C_NO_BUFFER, NULL, &cli_token,
-                                      NULL, NULL);
+                                      &ret_flags, NULL);
     if (retmaj != GSS_S_CONTINUE_NEEDED) {
         print_gss_error("gssntlm_init_sec_context 1 failed!",
                         retmaj, retmin);
+        ret = EINVAL;
+        goto done;
+    }
+
+    if (ret_flags & unsupported_flags) {
+        fprintf(stderr, "init_sec_context 1 returned unsupported "
+                        "services: 0x%08x\n", ret_flags & unsupported_flags);
         ret = EINVAL;
         goto done;
     }
@@ -1716,10 +1729,36 @@ int test_gssapi_1(bool user_env_file, bool use_cb, bool no_seal, bool use_cs)
                                       gss_srvname, GSS_C_NO_OID,
                                       req_flags, 0, cbt,
                                       &srv_token, &actual_mech, &cli_token,
-                                      NULL, NULL);
+                                      &ret_flags, NULL);
     if (retmaj != GSS_S_COMPLETE) {
         print_gss_error("gssntlm_init_sec_context 2 failed!",
                         retmaj, retmin);
+        ret = EINVAL;
+        goto done;
+    }
+
+    if (ret_flags & unsupported_flags) {
+        fprintf(stderr, "init_sec_context 2 returned unsupported "
+                        "services: 0x%08x\n", ret_flags & unsupported_flags);
+        ret = EINVAL;
+        goto done;
+    }
+    if (!(ret_flags & GSS_C_INTEG_FLAG)) {
+        fprintf(stderr, "init_sec_context 2 did not report integrity!\n");
+        ret = EINVAL;
+        goto done;
+    }
+
+    retmaj = gssntlm_inquire_context(&retmin, cli_ctx, NULL, NULL, NULL,
+                                     NULL, &ret_flags, NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_inquire_context failed!", retmaj, retmin);
+        ret = EINVAL;
+        goto done;
+    }
+    if (ret_flags & unsupported_flags) {
+        fprintf(stderr, "inquire_context reported unsupported "
+                        "services: 0x%08x\n", ret_flags & unsupported_flags);
         ret = EINVAL;
         goto done;
     }
