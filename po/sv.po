@@ -4,14 +4,14 @@
 # Simo Sorce <simo@samba.org>, 2015.
 # Daniel Nylander <po@danielnylander.se>, 2026.
 # Weblate Translation Memory <noreply-mt-weblate-translation-memory@weblate.org>, 2026.
+# Luna Jernberg <droidbittin@gmail.com>, 2026.
 msgid ""
 msgstr ""
 "Project-Id-Version: gssntlmssp 0.5.0\n"
 "Report-Msgid-Bugs-To: simo@samba.org\n"
 "POT-Creation-Date: 2015-02-20 09:49-0500\n"
 "PO-Revision-Date: 2026-11-30 11:18+0000\n"
-"Last-Translator: Weblate Translation Memory <noreply-mt-weblate-translation-"
-"memory@weblate.org>\n"
+"Last-Translator: Luna Jernberg <droidbittin@gmail.com>\n"
 "Language-Team: Swedish <https://translate.fedoraproject.org/projects/gss-"
 "ntlmssp/master/sv/>\n"
 "Language: sv\n"
@@ -28,144 +28,144 @@ msgstr "Okänt fel"
 #. ERR_DECODE
 #: src/gss_err.c:25
 msgid "Failed to decode data"
-msgstr ""
+msgstr "Misslyckades med att avkoda data"
 
 #. ERR_ENCODE
 #: src/gss_err.c:26
 msgid "Failed to encode data"
-msgstr ""
+msgstr "Misslyckades med att koda data"
 
 #. ERR_CRYPTO
 #: src/gss_err.c:27
 msgid "Crypto routine failure"
-msgstr ""
+msgstr "Fel i kryptorutin"
 
 #. ERR_NOARG
 #: src/gss_err.c:28
 msgid "A required argument is missing"
-msgstr ""
+msgstr "Ett argument som krävs saknas"
 
 #. ERR_BADARG
 #: src/gss_err.c:29
 msgid "Invalid value in argument"
-msgstr ""
+msgstr "Ogiltigt värde i argument"
 
 #. ERR_NONAME
 #: src/gss_err.c:30
 msgid "Name is empty"
-msgstr ""
+msgstr "Namn är tomt"
 
 #. ERR_NOSRVNAME
 #: src/gss_err.c:31
 msgid "Not a server name"
-msgstr ""
+msgstr "Inte ett servernamn"
 
 #. ERR_NOUSRNAME
 #: src/gss_err.c:32
 msgid "Not a user name"
-msgstr ""
+msgstr "Inte ett användarnamn"
 
 #. ERR_BADLMLEVEL
 #: src/gss_err.c:33
 msgid "Bad LM compatibility Level"
-msgstr ""
+msgstr "Dålig LM-kompatibilitetsnivå"
 
 #. ERR_IMPOSSIBLE
 #: src/gss_err.c:34
 msgid "An impossible error occurred"
-msgstr ""
+msgstr "Ett omöjligt fel uppstod"
 
 #. ERR_BADCTX
 #: src/gss_err.c:35
 msgid "Invalid or incomplete context"
-msgstr ""
+msgstr "Ogiltig eller ofullständig kontext"
 
 #. ERR_WRONGCTX
 #: src/gss_err.c:36
 msgid "Wrong context type"
-msgstr ""
+msgstr "Fel kontexttyp"
 
 #. ERR_WRONGMSG
 #: src/gss_err.c:37
 msgid "Wrong message type"
-msgstr ""
+msgstr "Fel meddelandetyp"
 
 #. ERR_REQNEGFLAG
 #: src/gss_err.c:38
 msgid "A required Negotiate flag was not provided"
-msgstr ""
+msgstr "En obligatorisk förhandlingsflagga tillhandahölls inte"
 
 #. ERR_FAILNEGFLAGS
 #: src/gss_err.c:39
 msgid "Failed to negotiate a common set of flags"
-msgstr ""
+msgstr "Misslyckades med att förhandla fram en gemensam uppsättning flaggor"
 
 #. ERR_BADNEGFLAGS
 #: src/gss_err.c:40
 msgid "Invalid combinations of negotiate flags"
-msgstr ""
+msgstr "Ogiltiga kombinationer av förhandlingsflaggor"
 
 #. ERR_NOSRVCRED
 #: src/gss_err.c:41
 msgid "Not a server credential type"
-msgstr ""
+msgstr "Inte en serverautentiseringstyp"
 
 #. ERR_NOUSRCRED
 #: src/gss_err.c:42
 msgid "Not a user credential type"
-msgstr ""
+msgstr "Inte en typ av användaruppgift"
 
 #. ERR_BADCRED
 #: src/gss_err.c:43
 msgid "Invalid or unknown credential"
-msgstr ""
+msgstr "Ogiltig eller okänd inloggningsuppgift"
 
 #. ERR_NOTOKEN
 #: src/gss_err.c:44
 msgid "Empty or missing token"
-msgstr ""
+msgstr "Tom eller saknad token"
 
 #. ERR_NOTSUPPORTED
 #: src/gss_err.c:45
 msgid "Feature not supported"
-msgstr ""
+msgstr "Funktion stöds inte"
 
 #. ERR_NOTAVAIL
 #: src/gss_err.c:46
 msgid "Feature not available"
-msgstr ""
+msgstr "Funktion är inte tillgänglig"
 
 #. ERR_NAMETOOLONG
 #: src/gss_err.c:47
 msgid "Name is too long"
-msgstr ""
+msgstr "Namn är för långt"
 
 #. ERR_NOBINDINGS
 #: src/gss_err.c:48
 msgid "Required channel bingings are not available"
-msgstr ""
+msgstr "Obligatoriska kanalbindningar är inte tillgängliga"
 
 #. ERR_TIMESKEW
 #: src/gss_err.c:49
 msgid "Server and client clocks are too far apart"
-msgstr ""
+msgstr "Server och klientklockorna är för långt ifrån varandra"
 
 #. ERR_EXPIRED
 #: src/gss_err.c:50
 msgid "Expired"
-msgstr ""
+msgstr "Utgången"
 
 #. ERR_KEYLEN
 #: src/gss_err.c:51
 msgid "Invalid key length"
-msgstr ""
+msgstr "Ogiltig nyckel längd"
 
 #. ERR_NONTLMV1
 #: src/gss_err.c:52
 msgid "NTLM version 1 not allowed"
-msgstr ""
+msgstr "NTLM version 1 tillåts inte"
 
 #. ERR_NOUSRFOUND
 #: src/gss_err.c:53
 msgid "User not found"
-msgstr ""
+msgstr "Användare hittades inte"
