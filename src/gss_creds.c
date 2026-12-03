@@ -557,22 +557,45 @@ uint32_t gssntlm_acquire_cred_with_password(uint32_t *minor_status,
 {
     gss_key_value_element_desc element;
     gss_key_value_set_desc cred_store;
+    char *pwstr;
+    uint32_t retmaj;
+    uint32_t retmin;
+
+    if (password == GSS_C_NO_BUFFER || password->value == NULL) {
+        return GSSERRS(ERR_NOARG, GSS_S_CALL_INACCESSIBLE_READ);
+    }
+
+    /* the password is a counted buffer and callers are not required to
+     * terminate it, while the cred store carries C strings that end up in
+     * strlen() in NTOWFv1()/LMOWFv1(), so copy exactly as many bytes as
+     * the caller passed */
+    pwstr = malloc(password->length + 1);
+    if (pwstr == NULL) {
+        return GSSERRS(ENOMEM, GSS_S_FAILURE);
+    }
+    memcpy(pwstr, password->value, password->length);
+    pwstr[password->length] = '\0';
 
     element.key = GENERIC_CS_PASSWORD;
-    element.value = (const char *)password->value;
+    element.value = pwstr;
 
     cred_store.count = 1;
     cred_store.elements = &element;
 
-    return gssntlm_acquire_cred_from(minor_status, NULL,
-                                     desired_name,
-                                     time_req,
-                                     desired_mechs,
-                                     cred_usage,
-                                     &cred_store,
-                                     output_cred_handle,
-                                     actual_mechs,
-                                     time_rec);
+    retmaj = gssntlm_acquire_cred_from(&retmin, NULL,
+                                       desired_name,
+                                       time_req,
+                                       desired_mechs,
+                                       cred_usage,
+                                       &cred_store,
+                                       output_cred_handle,
+                                       actual_mechs,
+                                       time_rec);
+
+    safezero((uint8_t *)pwstr, password->length);
+    safefree(pwstr);
+
+    return GSSERR();
 }
 
 uint32_t gssntlm_inquire_cred(uint32_t *minor_status,
