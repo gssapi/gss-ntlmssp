@@ -515,9 +515,10 @@ void gssntlm_release_attrs(struct gssntlm_name_attribute **attrs)
 
 int gssntlm_copy_name(struct gssntlm_name *src, struct gssntlm_name *dst)
 {
+    struct gssntlm_name_attribute *attrs = NULL;
     char *dom = NULL, *usr = NULL, *spn = NULL, *srv = NULL;
     int ret;
-    dst->type = src->type;
+
     switch (src->type) {
     case GSSNTLM_NAME_NULL:
     case GSSNTLM_NAME_ANON:
@@ -537,8 +538,6 @@ int gssntlm_copy_name(struct gssntlm_name *src, struct gssntlm_name *dst)
                 goto done;
             }
         }
-        dst->data.user.domain = dom;
-        dst->data.user.name = usr;
         break;
     case GSSNTLM_NAME_SERVER:
         if (src->data.server.spn) {
@@ -548,7 +547,6 @@ int gssntlm_copy_name(struct gssntlm_name *src, struct gssntlm_name *dst)
                 goto done;
             }
         }
-        dst->data.server.spn = spn;
         if (src->data.server.name) {
             srv = strdup(src->data.server.name);
             if (!srv) {
@@ -556,12 +554,28 @@ int gssntlm_copy_name(struct gssntlm_name *src, struct gssntlm_name *dst)
                 goto done;
             }
         }
-        dst->data.server.name = srv;
         break;
     }
 
-    ret = gssntlm_copy_attrs(src->attrs, &dst->attrs);
+    ret = gssntlm_copy_attrs(src->attrs, &attrs);
     if (ret) goto done;
+
+    /* nothing is stored in dst before this point: the error path below
+     * frees these buffers, and callers release dst when the copy fails */
+    dst->type = src->type;
+    switch (src->type) {
+    case GSSNTLM_NAME_USER:
+        dst->data.user.domain = dom;
+        dst->data.user.name = usr;
+        break;
+    case GSSNTLM_NAME_SERVER:
+        dst->data.server.spn = spn;
+        dst->data.server.name = srv;
+        break;
+    default:
+        break;
+    }
+    dst->attrs = attrs;
 
     ret = 0;
 done:
