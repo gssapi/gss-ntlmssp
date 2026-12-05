@@ -3471,6 +3471,101 @@ done:
     return ret;
 }
 
+/* The password passed to gss_acquire_cred_with_password() is a counted
+ * buffer, callers are not required to NUL terminate it */
+int test_ACQ_password_length(void)
+{
+    const char *username = "TESTDOM\\testuser";
+    const char *password = "testpassword";
+    struct gssntlm_cred *ref_cred = NULL;
+    struct gssntlm_cred *cred = NULL;
+    gss_name_t gss_username = NULL;
+    gss_buffer_desc nbuf;
+    gss_buffer_desc pwbuf;
+    size_t pwlen = strlen(password);
+    char *unterminated = NULL;
+    uint32_t retmin, retmaj;
+    int ret = EINVAL;
+
+    nbuf.value = discard_const(username);
+    nbuf.length = strlen(username);
+    retmaj = gssntlm_import_name(&retmin, &nbuf, GSS_C_NT_USER_NAME,
+                                 &gss_username);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_import_name(username) failed!",
+                        retmaj, retmin);
+        goto done;
+    }
+
+    pwbuf.value = discard_const(password);
+    pwbuf.length = pwlen;
+    retmaj = gssntlm_acquire_cred_with_password(&retmin, gss_username,
+                                                &pwbuf, GSS_C_INDEFINITE,
+                                                GSS_C_NO_OID_SET,
+                                                GSS_C_INITIATE,
+                                                (gss_cred_id_t *)&ref_cred,
+                                                NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_acquire_cred_with_password failed!",
+                        retmaj, retmin);
+        goto done;
+    }
+
+    /* same password, followed by bytes that are not part of it */
+    unterminated = malloc(pwlen + 8);
+    if (unterminated == NULL) {
+        goto done;
+    }
+    memcpy(unterminated, password, pwlen);
+    memcpy(&unterminated[pwlen], "XXXXXXX", 8);
+
+    pwbuf.value = unterminated;
+    pwbuf.length = pwlen;
+    retmaj = gssntlm_acquire_cred_with_password(&retmin, gss_username,
+                                                &pwbuf, GSS_C_INDEFINITE,
+                                                GSS_C_NO_OID_SET,
+                                                GSS_C_INITIATE,
+                                                (gss_cred_id_t *)&cred,
+                                                NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_acquire_cred_with_password failed!",
+                        retmaj, retmin);
+        goto done;
+    }
+
+    if (cred->cred.user.nt_hash.length != 16 ||
+        memcmp(cred->cred.user.nt_hash.data,
+               ref_cred->cred.user.nt_hash.data, 16) != 0) {
+        fprintf(stderr, "NT hash was derived past the end of the "
+                        "password buffer!\n");
+        goto done;
+    }
+
+    /* a buffer with no data at all is not a password */
+    gssntlm_release_cred(&retmin, (gss_cred_id_t *)&cred);
+    pwbuf.value = NULL;
+    pwbuf.length = 0;
+    retmaj = gssntlm_acquire_cred_with_password(&retmin, gss_username,
+                                                &pwbuf, GSS_C_INDEFINITE,
+                                                GSS_C_NO_OID_SET,
+                                                GSS_C_INITIATE,
+                                                (gss_cred_id_t *)&cred,
+                                                NULL, NULL);
+    if (retmaj == GSS_S_COMPLETE) {
+        fprintf(stderr, "an empty password buffer was accepted!\n");
+        goto done;
+    }
+
+    ret = 0;
+
+done:
+    gssntlm_release_name(&retmin, &gss_username);
+    gssntlm_release_cred(&retmin, (gss_cred_id_t *)&ref_cred);
+    gssntlm_release_cred(&retmin, (gss_cred_id_t *)&cred);
+    free(unterminated);
+    return ret;
+}
+
 int test_import_name(void)
 {
     struct {
@@ -4330,6 +4425,11 @@ int main(int argc, const char *argv[])
 
     fprintf(stderr, "Test Acquired cred from with no name\n");
     ret = test_ACQ_NO_NAME();
+    fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
+    if (ret) gret++;
+
+    fprintf(stderr, "Test Acquire cred with a counted password buffer\n");
+    ret = test_ACQ_password_length();
     fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
     if (ret) gret++;
 
