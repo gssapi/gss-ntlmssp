@@ -3566,6 +3566,92 @@ done:
     return ret;
 }
 
+/* A user credential carries the NT (and possibly LM) hash in a fixed 16 byte
+ * array, so importing it back must copy into that array and report the
+ * exported length */
+int test_cred_export_import(void)
+{
+    const char *username = "TESTDOM\\testuser";
+    const char *password = "testpassword";
+    struct gssntlm_cred *cred = NULL;
+    struct gssntlm_cred *imp_cred = NULL;
+    gss_name_t gss_username = NULL;
+    gss_buffer_desc nbuf;
+    gss_buffer_desc pwbuf;
+    gss_buffer_desc token = { 0 };
+    uint32_t retmin, retmaj;
+    int ret = EINVAL;
+
+    nbuf.value = discard_const(username);
+    nbuf.length = strlen(username);
+    retmaj = gssntlm_import_name(&retmin, &nbuf, GSS_C_NT_USER_NAME,
+                                 &gss_username);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_import_name(username) failed!",
+                        retmaj, retmin);
+        goto done;
+    }
+
+    pwbuf.value = discard_const(password);
+    pwbuf.length = strlen(password);
+    retmaj = gssntlm_acquire_cred_with_password(&retmin, gss_username,
+                                                &pwbuf, GSS_C_INDEFINITE,
+                                                GSS_C_NO_OID_SET,
+                                                GSS_C_INITIATE,
+                                                (gss_cred_id_t *)&cred,
+                                                NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_acquire_cred_with_password failed!",
+                        retmaj, retmin);
+        goto done;
+    }
+
+    if (cred->cred.user.nt_hash.length != 16) {
+        fprintf(stderr, "credential has no NT hash to export!\n");
+        goto done;
+    }
+
+    retmaj = gssntlm_export_cred(&retmin, (gss_cred_id_t)cred, &token);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_export_cred() failed!", retmaj, retmin);
+        goto done;
+    }
+
+    retmaj = gssntlm_import_cred(&retmin, &token,
+                                 (gss_cred_id_t *)&imp_cred);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_import_cred() failed!", retmaj, retmin);
+        goto done;
+    }
+
+    if (imp_cred->cred.user.nt_hash.length !=
+            cred->cred.user.nt_hash.length ||
+        memcmp(imp_cred->cred.user.nt_hash.data,
+               cred->cred.user.nt_hash.data,
+               cred->cred.user.nt_hash.length) != 0) {
+        fprintf(stderr, "imported credential has the wrong NT hash!\n");
+        goto done;
+    }
+
+    if (imp_cred->cred.user.lm_hash.length !=
+            cred->cred.user.lm_hash.length ||
+        memcmp(imp_cred->cred.user.lm_hash.data,
+               cred->cred.user.lm_hash.data,
+               cred->cred.user.lm_hash.length) != 0) {
+        fprintf(stderr, "imported credential has the wrong LM hash!\n");
+        goto done;
+    }
+
+    ret = 0;
+
+done:
+    gssntlm_release_name(&retmin, &gss_username);
+    gssntlm_release_cred(&retmin, (gss_cred_id_t *)&cred);
+    gssntlm_release_cred(&retmin, (gss_cred_id_t *)&imp_cred);
+    gss_release_buffer(&retmin, &token);
+    return ret;
+}
+
 int test_import_name(void)
 {
     struct {
@@ -4430,6 +4516,11 @@ int main(int argc, const char *argv[])
 
     fprintf(stderr, "Test Acquire cred with a counted password buffer\n");
     ret = test_ACQ_password_length();
+    fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
+    if (ret) gret++;
+
+    fprintf(stderr, "Test exporting and importing a user credential\n");
+    ret = test_cred_export_import();
     fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
     if (ret) gret++;
 

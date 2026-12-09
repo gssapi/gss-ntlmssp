@@ -1066,6 +1066,7 @@ uint32_t gssntlm_import_cred(uint32_t *minor_status,
     struct export_cred *ecred;
     uint32_t retmaj;
     uint32_t retmin;
+    uint8_t *dest;
 
     if (token == NULL) {
         return GSSERRS(ERR_NOARG, GSS_S_CALL_INACCESSIBLE_READ);
@@ -1113,14 +1114,16 @@ uint32_t gssntlm_import_cred(uint32_t *minor_status,
             goto done;
         }
 
-        retmaj = import_data_buffer(&retmin, &state,
-                                 (uint8_t **)&cred->cred.user.nt_hash.data,
+        dest = cred->cred.user.nt_hash.data;
+        cred->cred.user.nt_hash.length = 16; /* buf max size */
+        retmaj = import_data_buffer(&retmin, &state, &dest,
                                  &cred->cred.user.nt_hash.length,
                                  false, &ecred->nt_hash, false);
         if (retmaj != GSS_S_COMPLETE) goto done;
 
-        retmaj = import_data_buffer(&retmin, &state,
-                                 (uint8_t **)&cred->cred.user.lm_hash.data,
+        dest = cred->cred.user.lm_hash.data;
+        cred->cred.user.lm_hash.length = 16; /* buf max size */
+        retmaj = import_data_buffer(&retmin, &state, &dest,
                                  &cred->cred.user.lm_hash.length,
                                  false, &ecred->lm_hash, false);
         if (retmaj != GSS_S_COMPLETE) goto done;
