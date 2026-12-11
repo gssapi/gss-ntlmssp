@@ -27,6 +27,12 @@ uint32_t gssntlm_get_mic(uint32_t *minor_status,
     if (qop_req != GSS_C_QOP_DEFAULT) {
         return GSSERRS(ERR_BADARG, GSS_S_BAD_QOP);
     }
+    /* without NTLMSSP_NEGOTIATE_SIGN no signing keys are derived and
+     * ntlm_sign() falls back to the MS-NLMP dummy signature, which is a
+     * constant: this context has no integrity to offer */
+    if (!(ctx->neg_flags & NTLMSSP_NEGOTIATE_SIGN)) {
+        return GSSERRS(ERR_NOTAVAIL, GSS_S_UNAVAILABLE);
+    }
     if (!message_buffer->value || message_buffer->length == 0) {
         return GSSERRS(ERR_BADARG, GSS_S_CALL_INACCESSIBLE_READ);
     }
@@ -68,6 +74,11 @@ uint32_t gssntlm_verify_mic(uint32_t *minor_status,
     retmaj = gssntlm_context_is_valid(ctx, NULL);
     if (retmaj != GSS_S_COMPLETE) {
         return GSSERRS(ERR_BADCTX, retmaj);
+    }
+    /* the dummy signature used without NTLMSSP_NEGOTIATE_SIGN is a
+     * constant, so it would match every message */
+    if (!(ctx->neg_flags & NTLMSSP_NEGOTIATE_SIGN)) {
+        return GSSERRS(ERR_NOTAVAIL, GSS_S_UNAVAILABLE);
     }
     if (!message_buffer->value || message_buffer->length == 0) {
         return GSSERRS(ERR_NOARG, GSS_S_CALL_INACCESSIBLE_READ);
