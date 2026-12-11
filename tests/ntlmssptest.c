@@ -2293,6 +2293,123 @@ done:
     return ret;
 }
 
+int test_dummy_signature(void)
+{
+    gss_ctx_id_t cli_ctx = GSS_C_NO_CONTEXT;
+    gss_ctx_id_t srv_ctx = GSS_C_NO_CONTEXT;
+    gss_cred_id_t cli_cred = GSS_C_NO_CREDENTIAL;
+    gss_cred_id_t srv_cred = GSS_C_NO_CREDENTIAL;
+    const char *username = "TESTDOM\\testuser";
+    const char *password = "testpassword";
+    const char *srvname = "test@testserver";
+    const char *msgstr = "a message from the peer";
+    uint8_t dummy[NTLM_SIGNATURE_SIZE] = { 0x01, 0x00, 0x00, 0x00 };
+    gss_name_t gss_username = NULL;
+    gss_name_t gss_srvname = NULL;
+    gss_buffer_desc message = { 0 };
+    gss_buffer_desc token = { 0 };
+    gss_buffer_desc pwbuf;
+    gss_buffer_desc nbuf;
+    uint32_t retmin, retmaj;
+    int step;
+    int ret;
+
+    setenv("NTLM_USER_FILE", TEST_USER_FILE, 0);
+
+    nbuf.value = discard_const(username);
+    nbuf.length = strlen(username);
+    retmaj = gssntlm_import_name(&retmin, &nbuf,
+                                 GSS_C_NT_USER_NAME,
+                                 &gss_username);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_import_name(username) failed!",
+                        retmaj, retmin);
+        return EINVAL;
+    }
+
+    pwbuf.value = discard_const(password);
+    pwbuf.length = strlen(password);
+    retmaj = gssntlm_acquire_cred_with_password(&retmin,
+                                                (gss_name_t)gss_username,
+                                                (gss_buffer_t)&pwbuf,
+                                                GSS_C_INDEFINITE,
+                                                GSS_C_NO_OID_SET,
+                                                GSS_C_INITIATE,
+                                                &cli_cred, NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_acquire_cred_with_password failed!",
+                        retmaj, retmin);
+        ret = EINVAL;
+        goto done;
+    }
+
+    nbuf.value = discard_const(srvname);
+    nbuf.length = strlen(srvname);
+    retmaj = gssntlm_import_name(&retmin, &nbuf,
+                                 GSS_C_NT_HOSTBASED_SERVICE,
+                                 &gss_srvname);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_import_name(srvname) failed!",
+                        retmaj, retmin);
+        ret = EINVAL;
+        goto done;
+    }
+
+    retmaj = gssntlm_acquire_cred(&retmin, (gss_name_t)gss_srvname,
+                                  GSS_C_INDEFINITE, GSS_C_NO_OID_SET,
+                                  GSS_C_ACCEPT, &srv_cred, NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_acquire_cred(srvname) failed!",
+                        retmaj, retmin);
+        ret = EINVAL;
+        goto done;
+    }
+
+    /* inner_setup_channel() requests no GSS services, so the contexts
+     * agree on NTLMSSP_NEGOTIATE_ALWAYS_SIGN without
+     * NTLMSSP_NEGOTIATE_SIGN and no signing keys are derived */
+    ret = inner_setup_channel(cli_cred, &cli_ctx, srv_cred, &srv_ctx,
+                              gss_srvname, &step);
+    if (ret != 0) {
+        fprintf(stderr, "inner_setup_channel failed at step %d\n", step);
+        goto done;
+    }
+
+    message.value = discard_const(msgstr);
+    message.length = strlen(msgstr);
+
+    retmaj = gssntlm_get_mic(&retmin, cli_ctx, 0, &message, &token);
+    if (retmaj == GSS_S_COMPLETE) {
+        fprintf(stderr, "gssntlm_get_mic() handed out a MIC for a context "
+                        "that negotiated no signing\n");
+        gss_release_buffer(&retmin, &token);
+        ret = EINVAL;
+        goto done;
+    }
+
+    /* the dummy signature matches any message, so it must not verify */
+    token.value = dummy;
+    token.length = sizeof(dummy);
+    retmaj = gssntlm_verify_mic(&retmin, srv_ctx, &message, &token, NULL);
+    if (retmaj == GSS_S_COMPLETE) {
+        fprintf(stderr, "gssntlm_verify_mic() accepted the dummy "
+                        "signature\n");
+        ret = EINVAL;
+        goto done;
+    }
+
+    ret = 0;
+
+done:
+    gssntlm_delete_sec_context(&retmin, &cli_ctx, GSS_C_NO_BUFFER);
+    gssntlm_delete_sec_context(&retmin, &srv_ctx, GSS_C_NO_BUFFER);
+    gssntlm_release_name(&retmin, &gss_username);
+    gssntlm_release_name(&retmin, &gss_srvname);
+    gssntlm_release_cred(&retmin, &cli_cred);
+    gssntlm_release_cred(&retmin, &srv_cred);
+    return ret;
+}
+
 int test_gssapi_domsrv_local_v1(void)
 {
     gss_ctx_id_t cli_ctx = GSS_C_NO_CONTEXT;
@@ -4551,6 +4668,11 @@ int main(int argc, const char *argv[])
 
     fprintf(stderr, "Test Negotiate flags variations\n");
     ret = test_gssapi_neg_flags();
+    fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
+    if (ret) gret++;
+
+    fprintf(stderr, "Test MIC with signing not negotiated\n");
+    ret = test_dummy_signature();
     fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
     if (ret) gret++;
 
