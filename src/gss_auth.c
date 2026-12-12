@@ -30,6 +30,18 @@ uint32_t gssntlm_cli_auth(uint32_t *minor_status,
 
     case GSSNTLM_CRED_USER:
 
+        /* Channel bindings are carried in the AV_PAIR list of the NTLMv2
+         * client challenge, so neither the anonymous nor the NTLMv1 path
+         * below has anywhere to put them. Refuse here, the way the missing
+         * target_info case below does, instead of handing back a context
+         * the caller believes is bound to its channel. */
+        if ((input_chan_bindings != GSS_C_NO_CHANNEL_BINDINGS) &&
+            ((ctx->gss_flags & GSS_C_ANON_FLAG) ||
+             !gssntlm_sec_v2_ok(ctx))) {
+            set_GSSERRS(ERR_NOBINDINGS, GSS_S_BAD_BINDINGS);
+            goto done;
+        }
+
         if (ctx->gss_flags & GSS_C_ANON_FLAG) {
             /* Anonymous auth, empty responses */
             memset(&nt_chal_resp, 0, sizeof(nt_chal_resp));
