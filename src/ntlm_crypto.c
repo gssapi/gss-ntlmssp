@@ -568,6 +568,7 @@ int ntlm_reset_rc4_state(uint32_t flags, bool recv,
     int ret;
 
     if (!(flags & NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY)) {
+        RC4_FREE(&state->send.seal_handle);
         return no_ext_sec_handle(flags, session_key,
                                  &state->send.seal_handle);
     }
