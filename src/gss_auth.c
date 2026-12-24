@@ -317,6 +317,22 @@ bool is_ntlm_v1(struct ntlm_buffer *nt_chal_resp)
 }
 
 
+/* A password longer than 14 characters has no LM hash and is stored as all
+ * zeros, and password files use the LM hash of the empty password as a "no LM
+ * hash" marker. Both are public constants, so neither may authenticate. */
+static bool lm_hash_usable(struct ntlm_key *lm_hash)
+{
+    static const uint8_t no_hash[16] = { 0 };
+    static const uint8_t empty_hash[16] = {
+        0xaa, 0xd3, 0xb4, 0x35, 0xb5, 0x14, 0x04, 0xee,
+        0xaa, 0xd3, 0xb4, 0x35, 0xb5, 0x14, 0x04, 0xee
+    };
+
+    return memcmp(lm_hash->data, no_hash, 16) != 0 &&
+           memcmp(lm_hash->data, empty_hash, 16) != 0;
+}
+
+
 uint32_t gssntlm_srv_auth(uint32_t *minor_status,
                           struct gssntlm_ctx *ctx,
                           struct gssntlm_cred *cred,
@@ -379,7 +395,8 @@ uint32_t gssntlm_srv_auth(uint32_t *minor_status,
                                              &cred->cred.user.nt_hash,
                                              ext_sec, ctx->server_chal,
                                              client_chal);
-            if (retmin && lm_ok) {
+            if (retmin && lm_ok &&
+                lm_hash_usable(&cred->cred.user.lm_hash)) {
                 retmin = ntlm_verify_lm_response(lm_chal_resp,
                                                  &cred->cred.user.lm_hash,
                                                  ext_sec, ctx->server_chal,
