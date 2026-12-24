@@ -2573,6 +2573,154 @@ done:
     return ret;
 }
 
+/* Runs a whole exchange with the server at LM_COMPAT_LEVEL 2 and returns the
+ * status of the last accept call, or GSS_S_CONTINUE_NEEDED if it was not
+ * reached */
+static uint32_t domsrv_lm_key_exchange(const char *cli_lvl, uint32_t req,
+                                       bool tamper)
+{
+    gss_ctx_id_t cli_ctx = GSS_C_NO_CONTEXT;
+    gss_ctx_id_t srv_ctx = GSS_C_NO_CONTEXT;
+    gss_cred_id_t cli_cred = GSS_C_NO_CREDENTIAL;
+    gss_cred_id_t srv_cred = GSS_C_NO_CREDENTIAL;
+    gss_buffer_desc neg = { 0 };
+    gss_buffer_desc chal = { 0 };
+    gss_buffer_desc auth = { 0 };
+    gss_buffer_desc out = { 0 };
+    gss_name_t user = GSS_C_NO_NAME;
+    gss_name_t srv = GSS_C_NO_NAME;
+    gss_buffer_desc buf;
+    uint32_t retmaj, retmin;
+    uint32_t result = GSS_S_CONTINUE_NEEDED;
+
+    setenv("LM_COMPAT_LEVEL", cli_lvl, 1);
+
+    buf.value = discard_const("TESTDOM\\testuser");
+    buf.length = strlen(buf.value);
+    retmaj = gssntlm_import_name(&retmin, &buf, GSS_C_NT_USER_NAME, &user);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+
+    buf.value = discard_const("test@testserver");
+    buf.length = strlen(buf.value);
+    retmaj = gssntlm_import_name(&retmin, &buf, GSS_C_NT_HOSTBASED_SERVICE,
+                                 &srv);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+
+    buf.value = discard_const("testpassword");
+    buf.length = strlen(buf.value);
+    retmaj = gssntlm_acquire_cred_with_password(&retmin, user, &buf,
+                                                GSS_C_INDEFINITE,
+                                                GSS_C_NO_OID_SET,
+                                                GSS_C_INITIATE,
+                                                &cli_cred, NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+
+    retmaj = gssntlm_acquire_cred(&retmin, srv, GSS_C_INDEFINITE,
+                                  GSS_C_NO_OID_SET, GSS_C_ACCEPT,
+                                  &srv_cred, NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+
+    retmaj = gssntlm_init_sec_context(&retmin, cli_cred, &cli_ctx, srv,
+                                      GSS_C_NO_OID, req, 0,
+                                      GSS_C_NO_CHANNEL_BINDINGS,
+                                      GSS_C_NO_BUFFER, NULL, &neg,
+                                      NULL, NULL);
+    if (retmaj != GSS_S_CONTINUE_NEEDED) goto done;
+
+    if (tamper) {
+        struct wire_neg_msg *msg = (struct wire_neg_msg *)neg.value;
+        uint32_t flags = le32toh(msg->neg_flags);
+
+        flags &= ~NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY;
+        flags |= NTLMSSP_REQUEST_NON_NT_SESSION_KEY;
+        msg->neg_flags = htole32(flags);
+    }
+
+    setenv("LM_COMPAT_LEVEL", "2", 1);
+    retmaj = gssntlm_accept_sec_context(&retmin, &srv_ctx, srv_cred, &neg,
+                                        GSS_C_NO_CHANNEL_BINDINGS, NULL, NULL,
+                                        &chal, NULL, NULL, NULL);
+    if (retmaj != GSS_S_CONTINUE_NEEDED) goto done;
+
+    setenv("LM_COMPAT_LEVEL", cli_lvl, 1);
+    retmaj = gssntlm_init_sec_context(&retmin, cli_cred, &cli_ctx, srv,
+                                      GSS_C_NO_OID, req, 0,
+                                      GSS_C_NO_CHANNEL_BINDINGS, &chal, NULL,
+                                      &auth, NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+
+    setenv("LM_COMPAT_LEVEL", "2", 1);
+    result = gssntlm_accept_sec_context(&retmin, &srv_ctx, srv_cred, &auth,
+                                        GSS_C_NO_CHANNEL_BINDINGS, NULL, NULL,
+                                        &out, NULL, NULL, NULL);
+
+done:
+    gss_release_buffer(&retmin, &neg);
+    gss_release_buffer(&retmin, &chal);
+    gss_release_buffer(&retmin, &auth);
+    gss_release_buffer(&retmin, &out);
+    gssntlm_delete_sec_context(&retmin, &cli_ctx, GSS_C_NO_BUFFER);
+    gssntlm_delete_sec_context(&retmin, &srv_ctx, GSS_C_NO_BUFFER);
+    gssntlm_release_name(&retmin, &user);
+    gssntlm_release_name(&retmin, &srv);
+    gssntlm_release_cred(&retmin, &cli_cred);
+    gssntlm_release_cred(&retmin, &srv_cred);
+    return result;
+}
+
+/* A domain member offers the LM key flags on behalf of the DC. When the user
+ * is verified locally and the policy forbids LM there is no LM hash, so the
+ * key exchange key must not be derived from it */
+int test_gssapi_domsrv_local_lm_key(void)
+{
+    char *old_lvl = NULL;
+    uint32_t retmaj;
+    uint32_t req = GSS_C_CONF_FLAG | GSS_C_INTEG_FLAG;
+    int ret = 0;
+
+    setenv("NTLM_USER_FILE", TEST_USER_FILE, 0);
+    if (getenv("LM_COMPAT_LEVEL")) {
+        old_lvl = strdup(getenv("LM_COMPAT_LEVEL"));
+    }
+    setenv("NETBIOS_DOMAIN_NAME", "TESTDOM", 1);
+
+    retmaj = domsrv_lm_key_exchange("2", req, false);
+    if (retmaj != GSS_S_COMPLETE) {
+        fprintf(stderr, "Unmodified exchange failed: %x\n", retmaj);
+        ret = EINVAL;
+    }
+
+    /* a client that does not ask for the LM key can still authenticate */
+    retmaj = domsrv_lm_key_exchange("0", 0, false);
+    if (retmaj != GSS_S_COMPLETE) {
+        fprintf(stderr, "Authentication only exchange failed: %x\n", retmaj);
+        ret = EINVAL;
+    }
+
+    /* the key must be refused even without sign and seal */
+    retmaj = domsrv_lm_key_exchange("2", 0, true);
+    if (retmaj == GSS_S_COMPLETE || retmaj == GSS_S_CONTINUE_NEEDED) {
+        fprintf(stderr, "Missing LM key not refused without sign or seal: "
+                        "%x\n", retmaj);
+        ret = EINVAL;
+    }
+
+    retmaj = domsrv_lm_key_exchange("2", req, true);
+    if (retmaj == GSS_S_COMPLETE || retmaj == GSS_S_CONTINUE_NEEDED) {
+        fprintf(stderr, "Missing LM key not refused: %x\n", retmaj);
+        ret = EINVAL;
+    }
+
+    unsetenv("NETBIOS_DOMAIN_NAME");
+    if (old_lvl) {
+        setenv("LM_COMPAT_LEVEL", old_lvl, 1);
+        free(old_lvl);
+    } else {
+        unsetenv("LM_COMPAT_LEVEL");
+    }
+    return ret;
+}
+
 int test_gssapi_cb_no_ntlmv2(void)
 {
     gss_ctx_id_t cli_ctx = GSS_C_NO_CONTEXT;
@@ -5243,6 +5391,11 @@ int main(int argc, const char *argv[])
 
     fprintf(stderr, "Test NTLMv1 rejected for local creds on domain server\n");
     ret = test_gssapi_domsrv_local_v1();
+    fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
+    if (ret) gret++;
+
+    fprintf(stderr, "Test LM key refused for local creds without LM on domain server\n");
+    ret = test_gssapi_domsrv_local_lm_key();
     fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
     if (ret) gret++;
 

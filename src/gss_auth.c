@@ -434,6 +434,16 @@ uint32_t gssntlm_srv_auth(uint32_t *minor_status,
             goto done;
         }
 
+        /* A domain member offers the LM key flags because the DC decides, but
+         * when the local policy forbids LM there is no LM hash, and a key
+         * derived from it would be computable from the exchange alone */
+        if (ntlm_v1 && !ext_sec && !lm_ok &&
+            (ctx->neg_flags & (NTLMSSP_NEGOTIATE_LM_KEY |
+                               NTLMSSP_REQUEST_NON_NT_SESSION_KEY))) {
+            set_GSSERR(ERR_NOTAVAIL);
+            goto done;
+        }
+
         if (ntlm_v1) {
             retmin = ntlm_session_base_key(&cred->cred.user.nt_hash,
                                            &session_base_key);
