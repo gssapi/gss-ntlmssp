@@ -234,6 +234,7 @@ EXTRA_DIST = \
     examples/test_user_file2.txt \
     examples/test_user_file3.txt \
     examples/test_user_file4.txt \
+    examples/test_user_file5.txt \
     tests/test_winbind.c
 
 TESTS = ntlmssptest tests/env1.sh tests/env2.sh

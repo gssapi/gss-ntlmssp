@@ -1424,6 +1424,7 @@ done:
 
 #define TEST_USER_FILE ABS_SRC_DIR"/examples/test_user_file.txt"
 #define TEST_DISABLED_USER_FILE ABS_SRC_DIR"/examples/test_user_file4.txt"
+#define TEST_NO_LM_HASH_FILE ABS_SRC_DIR"/examples/test_user_file5.txt"
 
 long seed = 0;
 static size_t repeatable_rand(uint8_t *buf, size_t max)
@@ -4109,6 +4110,144 @@ done:
     return ret;
 }
 
+/* Runs a whole exchange with the client at LM_COMPAT_LEVEL 0 and returns the
+ * status of the last accept call, or GSS_S_CONTINUE_NEEDED if it was not
+ * reached */
+static uint32_t placeholder_lm_exchange(const char *username,
+                                        const char *password)
+{
+    gss_ctx_id_t cli_ctx = GSS_C_NO_CONTEXT;
+    gss_ctx_id_t srv_ctx = GSS_C_NO_CONTEXT;
+    gss_cred_id_t cli_cred = GSS_C_NO_CREDENTIAL;
+    gss_cred_id_t srv_cred = GSS_C_NO_CREDENTIAL;
+    gss_buffer_desc neg = { 0 };
+    gss_buffer_desc chal = { 0 };
+    gss_buffer_desc auth = { 0 };
+    gss_buffer_desc out = { 0 };
+    gss_key_value_element_desc cred_file = {
+        .key = GSS_NTLMSSP_CS_KEYFILE,
+        .value = TEST_NO_LM_HASH_FILE
+    };
+    gss_key_value_set_desc cred_store = {
+        .elements = &cred_file,
+        .count = 1
+    };
+    gss_name_t user = GSS_C_NO_NAME;
+    gss_name_t srv = GSS_C_NO_NAME;
+    gss_buffer_desc buf;
+    uint32_t retmaj, retmin;
+    uint32_t result = GSS_S_CONTINUE_NEEDED;
+    uint32_t req = GSS_C_CONF_FLAG | GSS_C_INTEG_FLAG;
+
+    setenv("LM_COMPAT_LEVEL", "0", 1);
+
+    buf.value = discard_const(username);
+    buf.length = strlen(buf.value);
+    retmaj = gssntlm_import_name(&retmin, &buf, GSS_C_NT_USER_NAME, &user);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+
+    buf.value = discard_const("test@testserver");
+    buf.length = strlen(buf.value);
+    retmaj = gssntlm_import_name(&retmin, &buf, GSS_C_NT_HOSTBASED_SERVICE,
+                                 &srv);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+
+    buf.value = discard_const(password);
+    buf.length = strlen(buf.value);
+    retmaj = gssntlm_acquire_cred_with_password(&retmin, user, &buf,
+                                                GSS_C_INDEFINITE,
+                                                GSS_C_NO_OID_SET,
+                                                GSS_C_INITIATE,
+                                                &cli_cred, NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+
+    retmaj = gssntlm_acquire_cred_from(&retmin, NULL, srv,
+                                       GSS_C_INDEFINITE, GSS_C_NO_OID_SET,
+                                       GSS_C_ACCEPT, &cred_store,
+                                       &srv_cred, NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+
+    retmaj = gssntlm_init_sec_context(&retmin, cli_cred, &cli_ctx, srv,
+                                      GSS_C_NO_OID, req, 0,
+                                      GSS_C_NO_CHANNEL_BINDINGS,
+                                      GSS_C_NO_BUFFER, NULL, &neg,
+                                      NULL, NULL);
+    if (retmaj != GSS_S_CONTINUE_NEEDED) goto done;
+
+    setenv("LM_COMPAT_LEVEL", "1", 1);
+    retmaj = gssntlm_accept_sec_context(&retmin, &srv_ctx, srv_cred, &neg,
+                                        GSS_C_NO_CHANNEL_BINDINGS, NULL, NULL,
+                                        &chal, NULL, NULL, NULL);
+    if (retmaj != GSS_S_CONTINUE_NEEDED) goto done;
+
+    setenv("LM_COMPAT_LEVEL", "0", 1);
+    retmaj = gssntlm_init_sec_context(&retmin, cli_cred, &cli_ctx, srv,
+                                      GSS_C_NO_OID, req, 0,
+                                      GSS_C_NO_CHANNEL_BINDINGS, &chal, NULL,
+                                      &auth, NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+
+    setenv("LM_COMPAT_LEVEL", "1", 1);
+    result = gssntlm_accept_sec_context(&retmin, &srv_ctx, srv_cred, &auth,
+                                        GSS_C_NO_CHANNEL_BINDINGS, NULL, NULL,
+                                        &out, NULL, NULL, NULL);
+
+done:
+    gss_release_buffer(&retmin, &neg);
+    gss_release_buffer(&retmin, &chal);
+    gss_release_buffer(&retmin, &auth);
+    gss_release_buffer(&retmin, &out);
+    gssntlm_delete_sec_context(&retmin, &cli_ctx, GSS_C_NO_BUFFER);
+    gssntlm_delete_sec_context(&retmin, &srv_ctx, GSS_C_NO_BUFFER);
+    gssntlm_release_name(&retmin, &user);
+    gssntlm_release_name(&retmin, &srv);
+    gssntlm_release_cred(&retmin, &cli_cred);
+    gssntlm_release_cred(&retmin, &srv_cred);
+    return result;
+}
+
+/* An all-zero LM hash and the LM hash of the empty password both mean that
+ * there is no LM hash, and must not be accepted as a credential */
+int test_placeholder_lm_hash(void)
+{
+    const struct {
+        const char *username;
+        const char *password;
+        bool accept;
+    } tests[] = {
+        /* the LM hash of a password longer than 14 characters is all zeros */
+        { "zerolmuser", "not-the-right-password", false },
+        { "emptylmuser", "", false },
+        { "zerolmuser", "testpassword", true },
+        { "emptylmuser", "testpassword", true },
+    };
+    char *old_lvl = NULL;
+    uint32_t retmaj;
+    int ret = 0;
+
+    if (getenv("LM_COMPAT_LEVEL")) {
+        old_lvl = strdup(getenv("LM_COMPAT_LEVEL"));
+    }
+
+    for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+        retmaj = placeholder_lm_exchange(tests[i].username, tests[i].password);
+        if (retmaj == GSS_S_CONTINUE_NEEDED ||
+            (retmaj == GSS_S_COMPLETE) != tests[i].accept) {
+            fprintf(stderr, "%s with password '%s': unexpected status %x\n",
+                    tests[i].username, tests[i].password, retmaj);
+            ret = EINVAL;
+        }
+    }
+
+    if (old_lvl) {
+        setenv("LM_COMPAT_LEVEL", old_lvl, 1);
+        free(old_lvl);
+    } else {
+        unsetenv("LM_COMPAT_LEVEL");
+    }
+    return ret;
+}
+
 int test_ACQ_disabled_user(void)
 {
     gss_cred_id_t cli_cred = GSS_C_NO_CREDENTIAL;
@@ -5084,6 +5223,11 @@ int main(int argc, const char *argv[])
 
     fprintf(stderr, "Test Negotiate flags variations\n");
     ret = test_gssapi_neg_flags();
+    fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
+    if (ret) gret++;
+
+    fprintf(stderr, "Test placeholder LM hashes are not accepted\n");
+    ret = test_placeholder_lm_hash();
     fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
     if (ret) gret++;
 
