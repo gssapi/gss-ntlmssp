@@ -1018,12 +1018,16 @@ uint32_t gssntlm_accept_sec_context(uint32_t *minor_status,
             unhashed_cb.length = input_chan_bindings->application_data.length;
             unhashed_cb.data = input_chan_bindings->application_data.value;
 
-            if (av_cb.length && (av_cb.length != 16)) {
-                set_GSSERRS(retmin, GSS_S_DEFECTIVE_TOKEN);
+            /* The acceptor asked for channel bindings, so a token that
+             * carries none, or the all-zero placeholder a client sends
+             * when it has none, must not establish a context the caller
+             * believes is bound to its channel. */
+            if ((av_cb.length != 16) ||
+                (memcmp(av_cb.data, zero_cb, 16) == 0)) {
+                set_GSSERRS(ERR_NOBINDINGS, GSS_S_BAD_BINDINGS);
                 goto done;
             }
-            if (av_cb.length &&
-                (memcmp(av_cb.data, zero_cb, 16) != 0)) {
+            {
                 retmin = ntlm_verify_channel_bindings(&unhashed_cb, &av_cb);
                 if (retmin) {
                     set_GSSERRS(retmin, GSS_S_DEFECTIVE_TOKEN);
