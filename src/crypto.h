@@ -67,7 +67,7 @@ int MD5_HASH(struct ntlm_buffer *payload,
 /**
  * @brief RC4 engine initialization
  *
- * @param rc4_key   The encryption/decryption key
+ * @param rc4_key   The encryption/decryption key (must not be empty)
  * @param mode      The cipher mode
  * @param state     Allocated ntlm_rc4_state structure
  *

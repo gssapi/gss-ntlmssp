@@ -233,6 +233,11 @@ int RC4_INIT(struct ntlm_buffer *rc4_key,
 {
     struct ntlm_rc4_handle *handle;
 
+    /* RC4_set_key() indexes rc4_key->data with a counter it wraps only on
+     * "++id1 == len", so an empty key makes it read 256 bytes out of a
+     * buffer that holds at most 16 */
+    if (rc4_key->length == 0) return EINVAL;
+
     handle = malloc(sizeof(struct ntlm_rc4_handle));
     if (!handle) return ENOMEM;
 

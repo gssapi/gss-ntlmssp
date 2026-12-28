@@ -1422,6 +1422,49 @@ done:
     return ret;
 }
 
+/* An imported context whose exported key buffers were empty, or a reset
+ * driven before the keys are derived, leaves the sealing key zero length.
+ * RC4_set_key() then walks the key buffer with a counter that wraps only
+ * at the key length, reading 256 bytes out of a 16 byte buffer, so an
+ * empty key has to be refused. */
+int test_ResetRC4NoKey(struct ntlm_ctx *ctx)
+{
+    struct ntlm_signseal_state state = { 0 };
+    struct ntlm_key no_key = { .length = 0 };
+    struct ntlm_key session_key = { .length = 16 };
+    int ret;
+
+    ret = ntlm_reset_rc4_state(NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY,
+                               true, &no_key, &state);
+    if (ret == 0) {
+        fprintf(stderr, "empty sealing key was accepted\n");
+        ntlm_release_rc4_state(&state);
+        return EINVAL;
+    }
+
+    ret = ntlm_reset_rc4_state(0, false, &no_key, &state);
+    if (ret == 0) {
+        fprintf(stderr, "empty session key was accepted\n");
+        ntlm_release_rc4_state(&state);
+        return EINVAL;
+    }
+
+    /* a normally negotiated context still re-keys */
+    memcpy(session_key.data, T_RandomSessionKey, 16);
+    ret = ntlm_signseal_keys(NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY,
+                             true, &session_key, &state);
+    if (ret) return ret;
+
+    ret = ntlm_reset_rc4_state(NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY,
+                               true, &session_key, &state);
+    if (ret == 0) {
+        ret = ntlm_reset_rc4_state(0, false, &session_key, &state);
+    }
+
+    ntlm_release_rc4_state(&state);
+    return ret;
+}
+
 #define TEST_USER_FILE ABS_SRC_DIR"/examples/test_user_file.txt"
 #define TEST_DISABLED_USER_FILE ABS_SRC_DIR"/examples/test_user_file4.txt"
 #define TEST_NO_LM_HASH_FILE ABS_SRC_DIR"/examples/test_user_file5.txt"
@@ -5485,6 +5528,11 @@ int main(int argc, const char *argv[])
 
     fprintf(stderr, "Test sealing a Message with NTLMv2 Extended Security\n");
     ret = test_GSS_Wrap_EX(ctx, &T_GSSWRAPEXv2);
+    fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
+    if (ret) gret++;
+
+    fprintf(stderr, "Test resetting the RC4 state with no keys\n");
+    ret = test_ResetRC4NoKey(ctx);
     fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
     if (ret) gret++;
 
