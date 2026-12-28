@@ -351,6 +351,16 @@ uint32_t gssntlm_init_sec_context(uint32_t *minor_status,
             goto done;
         }
 
+        /* Our NTLMv2 requests always ask for extended session security. The
+         * challenge is not authenticated, so do not let a missing flag
+         * downgrade signing and sealing to the NTLMv1 CRC32 checksum. Do not
+         * refuse it either, a server may use extended session security without
+         * announcing it: https://bugzilla.samba.org/show_bug.cgi?id=12862 */
+        if (gssntlm_sec_v2_ok(ctx) &&
+            (in_flags & (NTLMSSP_NEGOTIATE_SIGN | NTLMSSP_NEGOTIATE_SEAL))) {
+            in_flags |= NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY;
+        }
+
         if (!(in_flags & (NTLMSSP_NEGOTIATE_OEM |
                           NTLMSSP_NEGOTIATE_UNICODE))) {
             /* no common understanding */
