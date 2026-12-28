@@ -231,7 +231,7 @@ uint32_t winbind_cli_auth(void *ectx, char *user, char *domain,
 {
     /* Get responses and session key from winbind */
     struct wbcContext *ctx;
-    struct wbcCredentialCacheParams params;
+    struct wbcCredentialCacheParams params = { 0 };
     struct wbcCredentialCacheInfo *result = NULL;
     struct wbcNamedBlob *sesskey_blob = NULL;
     struct wbcNamedBlob *auth_blob = NULL;
