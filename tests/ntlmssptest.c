@@ -5151,6 +5151,179 @@ done:
     return ret;
 }
 
+/* Runs a whole exchange with extended session security removed from the
+ * CHALLENGE message, and with strip_neg also from the NEGOTIATE message so that
+ * the server does not use it either. Returns the status the client gives to a
+ * message protected by the server, or GSS_S_CONTINUE_NEEDED if that step was
+ * not reached. Without services there is no message to check, and the status of
+ * the last accept call is returned. */
+static uint32_t no_ext_sec_exchange(const char *level, uint32_t req,
+                                    bool strip_neg, uint32_t *neg_flags)
+{
+    gss_ctx_id_t cli_ctx = GSS_C_NO_CONTEXT;
+    gss_ctx_id_t srv_ctx = GSS_C_NO_CONTEXT;
+    gss_cred_id_t cli_cred = GSS_C_NO_CREDENTIAL;
+    gss_cred_id_t srv_cred = GSS_C_NO_CREDENTIAL;
+    gss_buffer_desc neg = { 0 };
+    gss_buffer_desc chal = { 0 };
+    gss_buffer_desc auth = { 0 };
+    gss_buffer_desc token = { 0 };
+    gss_buffer_desc out = { 0 };
+    gss_name_t user = GSS_C_NO_NAME;
+    gss_name_t srv = GSS_C_NO_NAME;
+    gss_buffer_desc buf;
+    const char *username;
+    uint32_t retmaj, retmin;
+    uint32_t result = GSS_S_CONTINUE_NEEDED;
+
+    *neg_flags = 0;
+    setenv("LM_COMPAT_LEVEL", level, 1);
+
+    username = getenv("TEST_USER_NAME");
+    if (username == NULL) {
+        username = "TESTDOM\\testuser";
+    }
+    buf.value = discard_const(username);
+    buf.length = strlen(buf.value);
+    retmaj = gssntlm_import_name(&retmin, &buf, GSS_C_NT_USER_NAME, &user);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+
+    buf.value = discard_const("test@testserver");
+    buf.length = strlen(buf.value);
+    retmaj = gssntlm_import_name(&retmin, &buf, GSS_C_NT_HOSTBASED_SERVICE,
+                                 &srv);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+
+    buf.value = discard_const("testpassword");
+    buf.length = strlen(buf.value);
+    retmaj = gssntlm_acquire_cred_with_password(&retmin, user, &buf,
+                                                GSS_C_INDEFINITE,
+                                                GSS_C_NO_OID_SET,
+                                                GSS_C_INITIATE,
+                                                &cli_cred, NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+
+    retmaj = gssntlm_acquire_cred(&retmin, srv, GSS_C_INDEFINITE,
+                                  GSS_C_NO_OID_SET, GSS_C_ACCEPT,
+                                  &srv_cred, NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+
+    retmaj = gssntlm_init_sec_context(&retmin, cli_cred, &cli_ctx, srv,
+                                      GSS_C_NO_OID, req, 0,
+                                      GSS_C_NO_CHANNEL_BINDINGS,
+                                      GSS_C_NO_BUFFER, NULL, &neg,
+                                      NULL, NULL);
+    if (retmaj != GSS_S_CONTINUE_NEEDED) goto done;
+
+    if (strip_neg) {
+        struct wire_neg_msg *msg = (struct wire_neg_msg *)neg.value;
+
+        msg->neg_flags &=
+            htole32(~NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY);
+    }
+
+    retmaj = gssntlm_accept_sec_context(&retmin, &srv_ctx, srv_cred, &neg,
+                                        GSS_C_NO_CHANNEL_BINDINGS, NULL, NULL,
+                                        &chal, NULL, NULL, NULL);
+    if (retmaj != GSS_S_CONTINUE_NEEDED) goto done;
+
+    ((struct wire_chal_msg *)chal.value)->neg_flags &=
+        htole32(~NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY);
+
+    retmaj = gssntlm_init_sec_context(&retmin, cli_cred, &cli_ctx, srv,
+                                      GSS_C_NO_OID, req, 0,
+                                      GSS_C_NO_CHANNEL_BINDINGS, &chal, NULL,
+                                      &auth, NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+    *neg_flags = ((struct gssntlm_ctx *)cli_ctx)->neg_flags;
+
+    retmaj = gssntlm_accept_sec_context(&retmin, &srv_ctx, srv_cred, &auth,
+                                        GSS_C_NO_CHANNEL_BINDINGS, NULL, NULL,
+                                        &out, NULL, NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+
+    buf.value = discard_const("test message");
+    buf.length = strlen(buf.value);
+    if (req & GSS_C_CONF_FLAG) {
+        retmaj = gssntlm_wrap(&retmin, srv_ctx, 1, 0, &buf, NULL, &token);
+        if (retmaj != GSS_S_COMPLETE) goto done;
+        result = gssntlm_unwrap(&retmin, cli_ctx, &token, &out, NULL, NULL);
+    } else if (req & GSS_C_INTEG_FLAG) {
+        retmaj = gssntlm_get_mic(&retmin, srv_ctx, 0, &buf, &token);
+        if (retmaj != GSS_S_COMPLETE) goto done;
+        result = gssntlm_verify_mic(&retmin, cli_ctx, &buf, &token, NULL);
+    } else {
+        result = retmaj;
+    }
+
+done:
+    gss_release_buffer(&retmin, &neg);
+    gss_release_buffer(&retmin, &chal);
+    gss_release_buffer(&retmin, &auth);
+    gss_release_buffer(&retmin, &token);
+    gss_release_buffer(&retmin, &out);
+    gssntlm_delete_sec_context(&retmin, &cli_ctx, GSS_C_NO_BUFFER);
+    gssntlm_delete_sec_context(&retmin, &srv_ctx, GSS_C_NO_BUFFER);
+    gssntlm_release_name(&retmin, &user);
+    gssntlm_release_name(&retmin, &srv);
+    gssntlm_release_cred(&retmin, &cli_cred);
+    gssntlm_release_cred(&retmin, &srv_cred);
+    return result;
+}
+
+/* An NTLMv2 client must keep extended session security for signing and sealing
+ * even if the CHALLENGE message lacks it */
+int test_gssapi_no_ext_sec(void)
+{
+    static const struct {
+        const char *level;
+        uint32_t req;
+        bool strip_neg;
+        uint32_t status;
+        bool ext_sec;
+    } tests[] = {
+        /* the server uses it, but does not announce it */
+        { "3", GSS_C_INTEG_FLAG, false, GSS_S_COMPLETE, true },
+        { "3", GSS_C_CONF_FLAG, false, GSS_S_COMPLETE, true },
+        /* the server does not use it, its CRC32 checksum must be refused */
+        { "3", GSS_C_INTEG_FLAG, true, GSS_S_BAD_SIG, true },
+        { "3", GSS_C_CONF_FLAG, true, GSS_S_BAD_SIG, true },
+        /* authentication only and NTLMv1 follow the server */
+        { "3", 0, true, GSS_S_COMPLETE, false },
+        { "2", GSS_C_INTEG_FLAG, true, GSS_S_COMPLETE, false },
+    };
+    char *old_lvl = NULL;
+    uint32_t retmaj, neg_flags;
+    int ret = 0;
+
+    setenv("NTLM_USER_FILE", TEST_USER_FILE, 0);
+    if (getenv("LM_COMPAT_LEVEL")) {
+        old_lvl = strdup(getenv("LM_COMPAT_LEVEL"));
+    }
+
+    for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+        bool ext_sec;
+
+        retmaj = no_ext_sec_exchange(tests[i].level, tests[i].req,
+                                     tests[i].strip_neg, &neg_flags);
+        ext_sec = (neg_flags & NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY);
+        if (retmaj != tests[i].status || ext_sec != tests[i].ext_sec) {
+            fprintf(stderr, "Case %zu: expected status %x and extended "
+                            "session security %d, got %x and %d\n",
+                    i, tests[i].status, tests[i].ext_sec, retmaj, ext_sec);
+            ret = EINVAL;
+        }
+    }
+
+    if (old_lvl) {
+        setenv("LM_COMPAT_LEVEL", old_lvl, 1);
+        free(old_lvl);
+    } else {
+        unsetenv("LM_COMPAT_LEVEL");
+    }
+    return ret;
+}
+
 int main(int argc, const char *argv[])
 {
     struct ntlm_ctx *ctx;
@@ -5473,6 +5646,11 @@ int main(int argc, const char *argv[])
 
     fprintf(stderr, "Test server requested non NT session key\n");
     ret = test_non_nt_session_key(ctx);
+    fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
+    if (ret) gret++;
+
+    fprintf(stderr, "Test challenge without extended session security\n");
+    ret = test_gssapi_no_ext_sec();
     fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
     if (ret) gret++;
 
