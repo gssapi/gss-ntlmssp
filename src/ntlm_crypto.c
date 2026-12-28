@@ -753,6 +753,7 @@ static int ntlmv2_sign(struct ntlm_key *sign_key, uint32_t seq_num,
     if (signature->length != NTLM_SIGNATURE_SIZE) {
         return EINVAL;
     }
+    if (keyex && !handle) return EINVAL;
 
     le_seq = htole32(seq_num);
     memcpy(seq.data, &le_seq, 4);
@@ -802,6 +803,7 @@ static int ntlmv1_sign(struct ntlm_rc4_handle *handle,
     if (signature->length != NTLM_SIGNATURE_SIZE) {
         return EINVAL;
     }
+    if (!handle) return EINVAL;
 
     rc4buf[0] = random_pad;
     rc4buf[1] = htole32(CRC32(0, message));

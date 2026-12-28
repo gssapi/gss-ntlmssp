@@ -3169,6 +3169,250 @@ done:
     return ret;
 }
 
+/* Same packed layout gss_serialize.c writes into an exported context. */
+#pragma pack(push, 1)
+struct test_relmem {
+    uint32_t ptr;
+    uint32_t len;
+};
+struct test_export_attrs {
+    uint16_t count;
+    struct test_relmem buffers;
+};
+struct test_export_name {
+    uint8_t type;
+    struct test_relmem dom_or_spn;
+    struct test_relmem name;
+    struct test_export_attrs attrs;
+};
+struct test_export_keys {
+    struct test_relmem sign_key;
+    struct test_relmem seal_key;
+    struct test_relmem rc4_state;
+    uint32_t seq_num;
+};
+struct test_export_ctx {
+    uint16_t version;
+    uint8_t role;
+    uint8_t stage;
+    uint8_t sec_req;
+    struct test_relmem workstation;
+    struct test_relmem nego_msg;
+    struct test_relmem chal_msg;
+    struct test_relmem auth_msg;
+    struct test_export_name source;
+    struct test_export_name target;
+    uint8_t server_chal[8];
+    uint32_t gss_flags;
+    uint32_t neg_flags;
+    struct test_relmem exported_session_key;
+    struct test_export_keys send;
+    struct test_export_keys recv;
+    uint8_t int_flags;
+    uint64_t expration_time;
+    uint8_t data[];
+};
+#pragma pack(pop)
+
+int test_gssapi_import_missing_seal_state(void)
+{
+    gss_ctx_id_t cli_ctx = GSS_C_NO_CONTEXT;
+    gss_ctx_id_t srv_ctx = GSS_C_NO_CONTEXT;
+    gss_ctx_id_t imported = GSS_C_NO_CONTEXT;
+    gss_cred_id_t cli_cred = GSS_C_NO_CREDENTIAL;
+    gss_cred_id_t srv_cred = GSS_C_NO_CREDENTIAL;
+    gss_buffer_desc cli_token = { 0 };
+    gss_buffer_desc srv_token = { 0 };
+    gss_buffer_desc ctx_token = { 0 };
+    gss_buffer_desc message = { 0 };
+    gss_buffer_desc mic = { 0 };
+    const char *username;
+    const char *password = "testpassword";
+    const char *srvname = "test@testserver";
+    gss_name_t gss_username = NULL;
+    gss_name_t gss_srvname = NULL;
+    gss_buffer_desc pwbuf;
+    gss_buffer_desc nbuf;
+    struct test_export_ctx *ectx;
+    uint32_t retmin, retmaj;
+    int ret;
+
+    setenv("NTLM_USER_FILE", TEST_USER_FILE, 0);
+    username = getenv("TEST_USER_NAME");
+    if (username == NULL) {
+        username = "TESTDOM\\testuser";
+    }
+
+    nbuf.value = discard_const(username);
+    nbuf.length = strlen(username);
+    retmaj = gssntlm_import_name(&retmin, &nbuf,
+                                 GSS_C_NT_USER_NAME,
+                                 &gss_username);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_import_name(username) failed!",
+                        retmaj, retmin);
+        return EINVAL;
+    }
+
+    pwbuf.value = discard_const(password);
+    pwbuf.length = strlen(password);
+    retmaj = gssntlm_acquire_cred_with_password(&retmin,
+                                                (gss_name_t)gss_username,
+                                                (gss_buffer_t)&pwbuf,
+                                                GSS_C_INDEFINITE,
+                                                GSS_C_NO_OID_SET,
+                                                GSS_C_INITIATE,
+                                                &cli_cred, NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_acquire_cred_with_password failed!",
+                        retmaj, retmin);
+        ret = EINVAL;
+        goto done;
+    }
+
+    nbuf.value = discard_const(srvname);
+    nbuf.length = strlen(srvname);
+    retmaj = gssntlm_import_name(&retmin, &nbuf,
+                                 GSS_C_NT_HOSTBASED_SERVICE,
+                                 &gss_srvname);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_import_name(srvname) failed!",
+                        retmaj, retmin);
+        ret = EINVAL;
+        goto done;
+    }
+
+    retmaj = gssntlm_acquire_cred(&retmin, (gss_name_t)gss_srvname,
+                                  GSS_C_INDEFINITE, GSS_C_NO_OID_SET,
+                                  GSS_C_ACCEPT, &srv_cred, NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_acquire_cred(srvname) failed!",
+                        retmaj, retmin);
+        ret = EINVAL;
+        goto done;
+    }
+
+    retmaj = gssntlm_init_sec_context(&retmin, cli_cred, &cli_ctx,
+                                      gss_srvname, GSS_C_NO_OID,
+                                      GSS_C_INTEG_FLAG | GSS_C_CONF_FLAG,
+                                      0, GSS_C_NO_CHANNEL_BINDINGS,
+                                      GSS_C_NO_BUFFER, NULL, &cli_token,
+                                      NULL, NULL);
+    if (retmaj != GSS_S_CONTINUE_NEEDED) {
+        print_gss_error("gssntlm_init_sec_context 1 failed!",
+                        retmaj, retmin);
+        ret = EINVAL;
+        goto done;
+    }
+
+    retmaj = gssntlm_accept_sec_context(&retmin, &srv_ctx, srv_cred,
+                                        &cli_token, GSS_C_NO_CHANNEL_BINDINGS,
+                                        NULL, NULL, &srv_token,
+                                        NULL, NULL, NULL);
+    if (retmaj != GSS_S_CONTINUE_NEEDED) {
+        print_gss_error("gssntlm_accept_sec_context 1 failed!",
+                        retmaj, retmin);
+        ret = EINVAL;
+        goto done;
+    }
+
+    gss_release_buffer(&retmin, &cli_token);
+    retmaj = gssntlm_init_sec_context(&retmin, cli_cred, &cli_ctx,
+                                      gss_srvname, GSS_C_NO_OID,
+                                      GSS_C_INTEG_FLAG | GSS_C_CONF_FLAG,
+                                      0, GSS_C_NO_CHANNEL_BINDINGS,
+                                      &srv_token, NULL, &cli_token,
+                                      NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_init_sec_context 2 failed!",
+                        retmaj, retmin);
+        ret = EINVAL;
+        goto done;
+    }
+
+    gss_release_buffer(&retmin, &srv_token);
+    retmaj = gssntlm_accept_sec_context(&retmin, &srv_ctx, srv_cred,
+                                        &cli_token, GSS_C_NO_CHANNEL_BINDINGS,
+                                        NULL, NULL, &srv_token,
+                                        NULL, NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_accept_sec_context 2 failed!",
+                        retmaj, retmin);
+        ret = EINVAL;
+        goto done;
+    }
+
+    retmaj = gssntlm_export_sec_context(&retmin, &srv_ctx, &ctx_token);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_export_sec_context failed!",
+                        retmaj, retmin);
+        ret = EINVAL;
+        goto done;
+    }
+
+    /* a complete token must still import and sign */
+    retmaj = gssntlm_import_sec_context(&retmin, &ctx_token, &imported);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_import_sec_context of a good token failed!",
+                        retmaj, retmin);
+        ret = EINVAL;
+        goto done;
+    }
+    message.value = discard_const("exported context");
+    message.length = strlen(message.value);
+    retmaj = gssntlm_get_mic(&retmin, imported, GSS_C_QOP_DEFAULT, &message,
+                             &mic);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_get_mic on imported context failed!",
+                        retmaj, retmin);
+        ret = EINVAL;
+        goto done;
+    }
+    gss_release_buffer(&retmin, &mic);
+    gssntlm_delete_sec_context(&retmin, &imported, GSS_C_NO_BUFFER);
+    imported = GSS_C_NO_CONTEXT;
+
+    if (ctx_token.length < sizeof(struct test_export_ctx)) {
+        fprintf(stderr, "exported context token is too short\n");
+        ret = EINVAL;
+        goto done;
+    }
+    ectx = (struct test_export_ctx *)ctx_token.value;
+    if ((ectx->send.rc4_state.len == 0) ||
+        (ectx->recv.rc4_state.len == 0)) {
+        fprintf(stderr, "exported context is missing RC4 state\n");
+        ret = EINVAL;
+        goto done;
+    }
+
+    /* drop the RC4 state the way a truncated or edited token would */
+    ectx->send.rc4_state.len = 0;
+    ectx->recv.rc4_state.len = 0;
+
+    retmaj = gssntlm_import_sec_context(&retmin, &ctx_token, &imported);
+    if (retmaj == GSS_S_COMPLETE) {
+        fprintf(stderr, "imported a context that has no RC4 seal state\n");
+        ret = EINVAL;
+        goto done;
+    }
+
+    ret = 0;
+
+done:
+    gss_release_buffer(&retmin, &cli_token);
+    gss_release_buffer(&retmin, &srv_token);
+    gss_release_buffer(&retmin, &ctx_token);
+    gss_release_buffer(&retmin, &mic);
+    gssntlm_delete_sec_context(&retmin, &cli_ctx, GSS_C_NO_BUFFER);
+    gssntlm_delete_sec_context(&retmin, &srv_ctx, GSS_C_NO_BUFFER);
+    gssntlm_delete_sec_context(&retmin, &imported, GSS_C_NO_BUFFER);
+    gssntlm_release_name(&retmin, &gss_username);
+    gssntlm_release_name(&retmin, &gss_srvname);
+    gssntlm_release_cred(&retmin, &cli_cred);
+    gssntlm_release_cred(&retmin, &srv_cred);
+    return ret;
+}
+
 int test_gssapi_conf_only_mic(void)
 {
     gss_ctx_id_t cli_ctx = GSS_C_NO_CONTEXT;
@@ -5729,6 +5973,11 @@ int main(int argc, const char *argv[])
 
     fprintf(stderr, "Test dummy MIC rejected with confidentiality only\n");
     ret = test_gssapi_conf_only_mic();
+    fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
+    if (ret) gret++;
+
+    fprintf(stderr, "Test imported context without RC4 state is rejected\n");
+    ret = test_gssapi_import_missing_seal_state();
     fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
     if (ret) gret++;
 

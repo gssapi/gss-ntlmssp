@@ -250,6 +250,7 @@ int RC4_INIT(struct ntlm_buffer *rc4_key,
 int RC4_UPDATE(struct ntlm_rc4_handle *handle,
                struct ntlm_buffer *in, struct ntlm_buffer *out)
 {
+    if (!handle) return EINVAL;
     if (out->length < in->length) return EINVAL;
 
     if (in->length > 0) {
