@@ -84,6 +84,7 @@ uint32_t external_srv_auth(struct gssntlm_ctx *ctx,
                            struct ntlm_key *lm_session_key)
 {
 #if HAVE_WBCLIENT
+    struct ntlm_buffer no_lm_resp = { 0 };
     uint8_t challenge[8];
     uint8_t *chal_ptr;
 
@@ -103,11 +104,15 @@ uint32_t external_srv_auth(struct gssntlm_ctx *ctx,
         chal_ptr = ctx->server_chal;
     }
 
+    /* Only let the DC verify the NT response. If that fails a DC may still
+     * accept an LMv2 response from the LM field, at any NT response length,
+     * and LMv2 does not cover the NTLMv2 blob (MsvAvFlags, channel bindings)
+     * the caller trusts */
     return winbind_srv_auth(ctx->external_context,
                             cred->cred.external.user.data.user.name,
                             cred->cred.external.user.data.user.domain,
                             ctx->workstation, chal_ptr,
-                            nt_chal_resp, lm_chal_resp, session_base_key,
+                            nt_chal_resp, &no_lm_resp, session_base_key,
                             lm_session_key, &ctx->source_name.attrs);
 #else
     return ERR_NOTAVAIL;
