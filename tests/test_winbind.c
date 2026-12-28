@@ -255,6 +255,133 @@ done:
     return ret;
 }
 
+/* Offsets in the CHALLENGE and AUTHENTICATE messages, see MS-NLMP 2.2.1 */
+#define CHAL_FLAGS_OFFS 20
+#define CHAL_TARGET_INFO_OFFS 40
+#define AUTH_NT_RESP_OFFS 20
+#define NEG_TARGET_INFO 0x00800000
+#define NEG_EXT_SEC 0x00080000
+
+static uint32_t get_le32(const uint8_t *p)
+{
+    return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void put_le32(uint8_t *p, uint32_t v)
+{
+    p[0] = v;
+    p[1] = v >> 8;
+    p[2] = v >> 16;
+    p[3] = v >> 24;
+}
+
+/* The initiator sends an LMv2 response next to the NTLMv2 one when the
+ * challenge has no target info. Damage the NTLMv2 response, or cut it to
+ * nt_len bytes, and check that the valid LMv2 response is not enough. */
+static int test_lmv2_fallback(const char *user, const char *password,
+                              const char *target, int damage, int nt_len,
+                              int ext_sec, int expect_success)
+{
+    OM_uint32 maj, min;
+    gss_buffer_desc buf;
+    gss_name_t client_name = GSS_C_NO_NAME;
+    gss_name_t target_name = GSS_C_NO_NAME;
+    gss_OID_set_desc mech_set = { 1, &ntlmssp_oid };
+    gss_cred_id_t client_cred = GSS_C_NO_CREDENTIAL;
+    gss_cred_id_t server_cred = GSS_C_NO_CREDENTIAL;
+    gss_ctx_id_t client_ctx = GSS_C_NO_CONTEXT;
+    gss_ctx_id_t server_ctx = GSS_C_NO_CONTEXT;
+    gss_buffer_desc nego = GSS_C_EMPTY_BUFFER;
+    gss_buffer_desc chal = GSS_C_EMPTY_BUFFER;
+    gss_buffer_desc auth = GSS_C_EMPTY_BUFFER;
+    gss_buffer_desc out = GSS_C_EMPTY_BUFFER;
+    uint8_t *p;
+    int ret = 1;
+
+    buf.value = discard_const(user);
+    buf.length = strlen(user);
+    maj = gss_import_name(&min, &buf, GSS_C_NT_USER_NAME, &client_name);
+    if (maj != GSS_S_COMPLETE) goto fail;
+
+    buf.value = discard_const(target);
+    buf.length = strlen(target);
+    maj = gss_import_name(&min, &buf, GSS_C_NT_HOSTBASED_SERVICE,
+                          &target_name);
+    if (maj != GSS_S_COMPLETE) goto fail;
+
+    buf.value = discard_const(password);
+    buf.length = strlen(password);
+    maj = gss_acquire_cred_with_password(&min, client_name, &buf,
+                                         GSS_C_INDEFINITE, &mech_set,
+                                         GSS_C_INITIATE, &client_cred,
+                                         NULL, NULL);
+    if (maj != GSS_S_COMPLETE) goto fail;
+
+    maj = gss_acquire_cred(&min, target_name, GSS_C_INDEFINITE, &mech_set,
+                           GSS_C_ACCEPT, &server_cred, NULL, NULL);
+    if (maj != GSS_S_COMPLETE) goto fail;
+
+    maj = gss_init_sec_context(&min, client_cred, &client_ctx, target_name,
+                               &ntlmssp_oid, 0, 0, GSS_C_NO_CHANNEL_BINDINGS,
+                               GSS_C_NO_BUFFER, NULL, &nego, NULL, NULL);
+    if (maj != GSS_S_CONTINUE_NEEDED) goto fail;
+
+    if (!ext_sec) {
+        p = (uint8_t *)nego.value + 12;
+        put_le32(p, get_le32(p) & ~NEG_EXT_SEC);
+    }
+
+    maj = gss_accept_sec_context(&min, &server_ctx, server_cred, &nego,
+                                 GSS_C_NO_CHANNEL_BINDINGS, NULL, NULL,
+                                 &chal, NULL, NULL, NULL);
+    if (maj != GSS_S_CONTINUE_NEEDED) goto fail;
+
+    p = chal.value;
+    put_le32(&p[CHAL_FLAGS_OFFS],
+             get_le32(&p[CHAL_FLAGS_OFFS]) & ~NEG_TARGET_INFO);
+    memset(&p[CHAL_TARGET_INFO_OFFS], 0, 8);
+
+    maj = gss_init_sec_context(&min, client_cred, &client_ctx, target_name,
+                               &ntlmssp_oid, 0, 0, GSS_C_NO_CHANNEL_BINDINGS,
+                               &chal, NULL, &auth, NULL, NULL);
+    if (maj != GSS_S_COMPLETE) goto fail;
+
+    p = auth.value;
+    if (damage) {
+        p[get_le32(&p[AUTH_NT_RESP_OFFS + 4])] ^= 0xff;
+    }
+    if (nt_len >= 0) {
+        p[AUTH_NT_RESP_OFFS] = p[AUTH_NT_RESP_OFFS + 2] = nt_len;
+        p[AUTH_NT_RESP_OFFS + 1] = p[AUTH_NT_RESP_OFFS + 3] = 0;
+    }
+
+    maj = gss_accept_sec_context(&min, &server_ctx, server_cred, &auth,
+                                 GSS_C_NO_CHANNEL_BINDINGS, NULL, NULL,
+                                 &out, NULL, NULL, NULL);
+    if ((maj == GSS_S_COMPLETE) != (expect_success != 0)) {
+        fprintf(stderr, "Unexpected result, damage=%d nt_len=%d ext_sec=%d\n",
+                damage, nt_len, ext_sec);
+        goto fail;
+    }
+    ret = 0;
+    goto done;
+
+fail:
+    print_gss_err("test_lmv2_fallback failed", maj, min);
+done:
+    gss_delete_sec_context(&min, &client_ctx, GSS_C_NO_BUFFER);
+    gss_delete_sec_context(&min, &server_ctx, GSS_C_NO_BUFFER);
+    gss_release_name(&min, &client_name);
+    gss_release_name(&min, &target_name);
+    gss_release_cred(&min, &client_cred);
+    gss_release_cred(&min, &server_cred);
+    gss_release_buffer(&min, &nego);
+    gss_release_buffer(&min, &chal);
+    gss_release_buffer(&min, &auth);
+    gss_release_buffer(&min, &out);
+    return ret;
+}
+
 int main(int argc, char *argv[])
 {
     const char *user = (argc > 1) ? argv[1] : "TESTDOM\\testuser";
@@ -302,6 +429,19 @@ int main(int argc, char *argv[])
         return 1;
     }
     printf("Test 4 PASSED\n\n");
+
+    /* The first call checks that the unmodified exchange works, so that the
+     * others fail because of the NT response. */
+    printf("=== Test 5: No LMv2 fallback for a bad NT response ===\n");
+    ret = test_lmv2_fallback(user, pass, target, 0, -1, 1, 1);
+    ret |= test_lmv2_fallback(user, pass, target, 1, -1, 1, 0);
+    ret |= test_lmv2_fallback(user, pass, target, 0, 0, 1, 0);
+    ret |= test_lmv2_fallback(user, pass, target, 0, 24, 0, 0);
+    if (ret != 0) {
+        fprintf(stderr, "Test 5 FAILED\n");
+        return 1;
+    }
+    printf("Test 5 PASSED\n\n");
 
     printf("All Winbind AD DC GSSNTLMSSP tests passed successfully!\n");
     return 0;
