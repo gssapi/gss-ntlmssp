@@ -3039,6 +3039,93 @@ done:
     return ret;
 }
 
+int test_gssapi_srv_cb_required(void)
+{
+    gss_ctx_id_t cli_ctx = GSS_C_NO_CONTEXT;
+    gss_ctx_id_t srv_ctx = GSS_C_NO_CONTEXT;
+    gss_cred_id_t cli_cred = GSS_C_NO_CREDENTIAL;
+    gss_cred_id_t srv_cred = GSS_C_NO_CREDENTIAL;
+    gss_buffer_desc cli_token = GSS_C_EMPTY_BUFFER;
+    gss_buffer_desc srv_token = GSS_C_EMPTY_BUFFER;
+    const char *srvname = "test@testserver";
+    gss_name_t gss_username = NULL;
+    gss_name_t gss_srvname = NULL;
+    gss_buffer_desc nbuf;
+    struct gss_channel_bindings_struct cbts = { 0 };
+    char srv_cb_data[] = "tls-server-end-point:server-cert";
+    uint32_t retmin, retmaj;
+    int ret = EINVAL;
+
+    setenv("NTLM_USER_FILE", TEST_USER_FILE, 1);
+
+    nbuf.value = discard_const("TESTDOM\\testuser");
+    nbuf.length = strlen(nbuf.value);
+    retmaj = gssntlm_import_name(&retmin, &nbuf, GSS_C_NT_USER_NAME,
+                                 &gss_username);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+    nbuf.value = discard_const(srvname);
+    nbuf.length = strlen(srvname);
+    retmaj = gssntlm_import_name(&retmin, &nbuf,
+                                 GSS_C_NT_HOSTBASED_SERVICE, &gss_srvname);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+    retmaj = gssntlm_acquire_cred(&retmin, gss_username, GSS_C_INDEFINITE,
+                                  GSS_C_NO_OID_SET, GSS_C_INITIATE,
+                                  &cli_cred, NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+    retmaj = gssntlm_acquire_cred(&retmin, gss_srvname, GSS_C_INDEFINITE,
+                                  GSS_C_NO_OID_SET, GSS_C_ACCEPT,
+                                  &srv_cred, NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+
+    cbts.application_data.value = srv_cb_data;
+    cbts.application_data.length = strlen(srv_cb_data);
+
+    /* the initiator sends no channel bindings ... */
+    retmaj = gssntlm_init_sec_context(&retmin, cli_cred, &cli_ctx,
+                                      gss_srvname, GSS_C_NO_OID,
+                                      GSS_C_INTEG_FLAG, 0,
+                                      GSS_C_NO_CHANNEL_BINDINGS,
+                                      GSS_C_NO_BUFFER, NULL, &cli_token,
+                                      NULL, NULL);
+    if (retmaj != GSS_S_CONTINUE_NEEDED) goto done;
+    /* ... but the acceptor requires them */
+    retmaj = gssntlm_accept_sec_context(&retmin, &srv_ctx, srv_cred,
+                                        &cli_token, &cbts, NULL, NULL,
+                                        &srv_token, NULL, NULL, NULL);
+    if (retmaj != GSS_S_CONTINUE_NEEDED) goto done;
+    gss_release_buffer(&retmin, &cli_token);
+    retmaj = gssntlm_init_sec_context(&retmin, cli_cred, &cli_ctx,
+                                      gss_srvname, GSS_C_NO_OID,
+                                      GSS_C_INTEG_FLAG, 0,
+                                      GSS_C_NO_CHANNEL_BINDINGS,
+                                      &srv_token, NULL, &cli_token,
+                                      NULL, NULL);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+    gss_release_buffer(&retmin, &srv_token);
+    retmaj = gssntlm_accept_sec_context(&retmin, &srv_ctx, srv_cred,
+                                        &cli_token, &cbts, NULL, NULL,
+                                        &srv_token, NULL, NULL, NULL);
+    if (retmaj == GSS_S_COMPLETE) {
+        fprintf(stderr, "Missing channel bindings accepted by acceptor\n");
+        goto done;
+    }
+    ret = 0;
+done:
+    gss_release_buffer(&retmin, &cli_token);
+    gss_release_buffer(&retmin, &srv_token);
+    if (cli_ctx != GSS_C_NO_CONTEXT)
+        gssntlm_delete_sec_context(&retmin, &cli_ctx, GSS_C_NO_BUFFER);
+    if (srv_ctx != GSS_C_NO_CONTEXT)
+        gssntlm_delete_sec_context(&retmin, &srv_ctx, GSS_C_NO_BUFFER);
+    if (cli_cred != GSS_C_NO_CREDENTIAL)
+        gssntlm_release_cred(&retmin, &cli_cred);
+    if (srv_cred != GSS_C_NO_CREDENTIAL)
+        gssntlm_release_cred(&retmin, &srv_cred);
+    if (gss_username) gssntlm_release_name(&retmin, &gss_username);
+    if (gss_srvname) gssntlm_release_name(&retmin, &gss_srvname);
+    return ret;
+}
+
 int test_gssapi_conf_only_mic(void)
 {
     gss_ctx_id_t cli_ctx = GSS_C_NO_CONTEXT;
@@ -5406,6 +5493,11 @@ int main(int argc, const char *argv[])
 
     fprintf(stderr, "Test tampered NTLMv2 blob with valid LMv2 rejected\n");
     ret = test_gssapi_lmv2_tampered_blob(ctx);
+    fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
+    if (ret) gret++;
+
+    fprintf(stderr, "Test missing channel bindings rejected by acceptor\n");
+    ret = test_gssapi_srv_cb_required();
     fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
     if (ret) gret++;
 
