@@ -899,6 +899,30 @@ uint32_t gssntlm_import_sec_context(uint32_t *minor_status,
 
     ctx->int_flags = ectx->int_flags;
 
+    /* An established context that negotiated signing or sealing needs the
+     * RC4 state that export writes out. A token that leaves those handles
+     * empty would otherwise crash the next get_mic, wrap or unwrap. */
+    if ((ctx->int_flags & NTLMSSP_CTX_FLAG_ESTABLISHED) &&
+        (ctx->neg_flags & (NTLMSSP_NEGOTIATE_SIGN |
+                           NTLMSSP_NEGOTIATE_SEAL))) {
+        if (ctx->crypto_state.ext_sec) {
+            if (!ctx->crypto_state.send.seal_handle ||
+                !ctx->crypto_state.recv.seal_handle) {
+                set_GSSERRS(0, GSS_S_DEFECTIVE_TOKEN);
+                goto done;
+            }
+            if ((ctx->neg_flags & NTLMSSP_NEGOTIATE_SIGN) &&
+                ((ctx->crypto_state.send.sign_key.length != 16) ||
+                 (ctx->crypto_state.recv.sign_key.length != 16))) {
+                set_GSSERRS(0, GSS_S_DEFECTIVE_TOKEN);
+                goto done;
+            }
+        } else if (!ctx->crypto_state.send.seal_handle) {
+            set_GSSERRS(0, GSS_S_DEFECTIVE_TOKEN);
+            goto done;
+        }
+    }
+
     time = le64toh(ectx->expration_time);
     ctx->expiration_time = time;
 
