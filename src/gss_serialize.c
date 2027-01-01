@@ -118,10 +118,15 @@ static int export_data_allocate(struct export_state *state,
         if ((new_size < state->exp_size) || new_size > MAX_EXP_SIZE) {
             return E2BIG;
         }
-        tmp = realloc(state->exp_struct, new_size);
+        /* the buffer may already hold keys, so do not use realloc() as it
+         * can free the old one without clearing it */
+        tmp = malloc(new_size);
         if (!tmp) {
             return ENOMEM;
         }
+        memcpy(tmp, state->exp_struct, state->exp_len);
+        safezero(state->exp_struct, state->exp_len);
+        free(state->exp_struct);
         state->exp_struct = tmp;
         state->exp_size = new_size;
     }
@@ -474,6 +479,9 @@ uint32_t gssntlm_export_sec_context(uint32_t *minor_status,
 
 done:
     if (retmaj) {
+        if (state.exp_struct) {
+            safezero(state.exp_struct, state.exp_len);
+        }
         free(state.exp_struct);
     } else {
         uint32_t min;
@@ -1073,6 +1081,9 @@ uint32_t gssntlm_export_cred(uint32_t *minor_status,
 
 done:
     if (retmaj) {
+        if (state.exp_struct) {
+            safezero(state.exp_struct, state.exp_len);
+        }
         free(state.exp_struct);
     } else {
         token->value = state.exp_struct;

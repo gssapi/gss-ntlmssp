@@ -46,13 +46,16 @@ static char *get_user_file_envvar(void)
     return strdup(envvar);
 }
 
+#define CRED_FILE_BUFSIZE 4096
+
 static int get_user_file_creds(const char *filename,
                                struct gssntlm_name *name,
                                struct gssntlm_cred *cred)
 {
     struct gssntlm_ctx *ctx;
     int lm_compat_lvl = -1;
-    char line[1024];
+    char line[1024] = { 0 };
+    char *iobuf = NULL;
     char *field1, *field2, *field3, *field4;
     char *dom, *usr, *pwd, *lm, *nt;
     char *p;
@@ -96,6 +99,16 @@ static int get_user_file_creds(const char *filename,
         ret = errno;
         goto done;
     }
+
+    /* the file holds the secrets of other users too, have stdio use a
+     * buffer we can clear instead of one fclose() frees as is */
+    iobuf = calloc(1, CRED_FILE_BUFSIZE);
+    if (!iobuf) {
+        ret = ENOMEM;
+        fclose(f);
+        goto done;
+    }
+    setvbuf(f, iobuf, _IOFBF, CRED_FILE_BUFSIZE);
 
     while(fgets(line, 1024, f)) {
         p = line;
@@ -214,6 +227,11 @@ static int get_user_file_creds(const char *filename,
     }
 
 done:
+    safezero((uint8_t *)line, sizeof(line));
+    if (iobuf) {
+        safezero((uint8_t *)iobuf, CRED_FILE_BUFSIZE);
+        free(iobuf);
+    }
     free(ctx);
     return ret;
 }

@@ -4730,6 +4730,86 @@ done:
 
 /* An all-zero LM hash and the LM hash of the empty password both mean that
  * there is no LM hash, and must not be accepted as a credential */
+/* The export buffer starts at 4K and is replaced by a larger one when needed,
+ * check that what was already stored in it is carried over. */
+int test_export_large_context(void)
+{
+    struct gssntlm_ctx *ctx;
+    struct ntlm_signseal_state state;
+    struct ntlm_key session_key = { .length = 16 };
+    gss_ctx_id_t handle = GSS_C_NO_CONTEXT;
+    gss_buffer_desc token = { 0 };
+    const size_t wks_len = 5000;
+    uint32_t retmaj, retmin;
+    int ret = EINVAL;
+
+    memset(session_key.data, 0x5a, 16);
+
+    ctx = calloc(1, sizeof(struct gssntlm_ctx));
+    if (!ctx) return ENOMEM;
+    handle = (gss_ctx_id_t)ctx;
+
+    if (ntlm_init_ctx(&ctx->ntlm)) goto done;
+    ctx->role = GSSNTLM_CLIENT;
+    ctx->stage = NTLMSSP_STAGE_DONE;
+    ctx->neg_flags = NTLMSSP_NEGOTIATE_SIGN | NTLMSSP_NEGOTIATE_SEAL |
+                     NTLMSSP_NEGOTIATE_128 |
+                     NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY;
+    ctx->exported_session_key = session_key;
+    if (ntlm_signseal_keys(ctx->neg_flags, true, &session_key,
+                           &ctx->crypto_state)) {
+        goto done;
+    }
+
+    /* two fields that do not fit together in the initial buffer */
+    ctx->workstation = malloc(wks_len + 1);
+    ctx->nego_msg.data = malloc(wks_len);
+    if (!ctx->workstation || !ctx->nego_msg.data) goto done;
+    memset(ctx->workstation, 'w', wks_len);
+    ctx->workstation[wks_len] = '\0';
+    memset(ctx->nego_msg.data, 'n', wks_len);
+    ctx->nego_msg.length = wks_len;
+
+    /* only the keys are compared, the handles are gone after the export */
+    state = ctx->crypto_state;
+
+    retmaj = gssntlm_export_sec_context(&retmin, &handle, &token);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_export_sec_context failed!",
+                        retmaj, retmin);
+        goto done;
+    }
+
+    retmaj = gssntlm_import_sec_context(&retmin, &token, &handle);
+    if (retmaj != GSS_S_COMPLETE) {
+        print_gss_error("gssntlm_import_sec_context failed!",
+                        retmaj, retmin);
+        goto done;
+    }
+    ctx = (struct gssntlm_ctx *)handle;
+
+    if (!ctx->workstation || strlen(ctx->workstation) != wks_len ||
+        strspn(ctx->workstation, "w") != wks_len ||
+        ctx->nego_msg.length != wks_len ||
+        ctx->nego_msg.data[0] != 'n' ||
+        ctx->nego_msg.data[wks_len - 1] != 'n' ||
+        memcmp(ctx->exported_session_key.data, session_key.data, 16) != 0 ||
+        memcmp(ctx->crypto_state.send.sign_key.data,
+               state.send.sign_key.data, 16) != 0 ||
+        memcmp(ctx->crypto_state.recv.seal_key.data,
+               state.recv.seal_key.data, 16) != 0) {
+        fprintf(stderr, "Imported context differs from the exported one\n");
+        goto done;
+    }
+
+    ret = 0;
+
+done:
+    gss_release_buffer(&retmin, &token);
+    gssntlm_delete_sec_context(&retmin, &handle, NULL);
+    return ret;
+}
+
 int test_placeholder_lm_hash(void)
 {
     const struct {
@@ -5923,6 +6003,11 @@ int main(int argc, const char *argv[])
 
     fprintf(stderr, "Test Negotiate flags variations\n");
     ret = test_gssapi_neg_flags();
+    fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
+    if (ret) gret++;
+
+    fprintf(stderr, "Test export of a context larger than the initial buffer\n");
+    ret = test_export_large_context();
     fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
     if (ret) gret++;
 

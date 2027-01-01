@@ -61,6 +61,7 @@ int NTOWFv1(const char *password, struct ntlm_key *result)
     hash.length = result->length;
 
     ret = MD4_HASH(&payload, &hash);
+    safezero(payload.data, payload.length);
     free(retstr);
     return ret;
 }
@@ -93,6 +94,7 @@ int LMOWFv1(const char *password, struct ntlm_key *result)
         /* the upcased form did not fit in the stack buffer so u8_toupper
          * allocated its own; upcased was left untouched. Bail out instead
          * of deriving the key from uninitialized stack memory. */
+        safezero((uint8_t *)retstr, out);
         free(retstr);
         return ERR_CRYPTO;
     }
@@ -106,7 +108,7 @@ int LMOWFv1(const char *password, struct ntlm_key *result)
     cipher.data = result->data;
     cipher.length = 8;
     ret = WEAK_DES(&key, &plain, &cipher);
-    if (ret) return ret;
+    if (ret) goto done;
 
     /* part2 */
     key.data = (uint8_t *)&upcased[7];
@@ -115,7 +117,11 @@ int LMOWFv1(const char *password, struct ntlm_key *result)
     plain.length = 8;
     cipher.data = &result->data[8];
     cipher.length = 8;
-    return WEAK_DES(&key, &plain, &cipher);
+    ret = WEAK_DES(&key, &plain, &cipher);
+
+done:
+    safezero((uint8_t *)upcased, sizeof(upcased));
+    return ret;
 }
 
 int ntlm_compute_ext_sec_challenge(uint8_t *server_chal,
@@ -222,6 +228,7 @@ int KXKEY(struct ntlm_ctx *ctx,
         result.data = &key_exchange_key->data[8];
         result.length = 8;
         ret = WEAK_DES(&key, &payload, &result);
+        safezero(buf, sizeof(buf));
     } else if (non_nt_sess_key) {
         memcpy(key_exchange_key->data, lm_key, 8);
         memset(&key_exchange_key->data[8], 0, 8);
@@ -417,6 +424,7 @@ static int ntlm_key_derivation_function(struct ntlm_key *key,
     payload.length += len;
 
     ret = MD5_HASH(&payload, &result);
+    safezero(buf, sizeof(buf));
     if (ret == 0) {
         derived_key->length = 16;
     }
@@ -447,6 +455,7 @@ static int ntlm_sealkey(uint32_t flags, bool mode,
 {
     struct ntlm_key key;
     const char *mc;
+    int ret;
 
     if (flags & NTLMSSP_NEGOTIATE_128) {
         key.length = 16;
@@ -463,7 +472,9 @@ static int ntlm_sealkey(uint32_t flags, bool mode,
         mc = "session key to server-to-client sealing key magic constant";
     }
 
-    return ntlm_key_derivation_function(&key, mc, sealing_key);
+    ret = ntlm_key_derivation_function(&key, mc, sealing_key);
+    safezero(key.data, sizeof(key.data));
+    return ret;
 }
 
 static void no_ext_sec_sealkey(uint32_t flags,
@@ -493,10 +504,13 @@ static int no_ext_sec_handle(uint32_t flags,
 {
     uint8_t skbuf[16];
     struct ntlm_buffer sealing_key = { skbuf, 16 };
+    int ret;
 
     no_ext_sec_sealkey(flags, session_key, &sealing_key);
 
-    return RC4_INIT(&sealing_key, NTLM_CIPHER_ENCRYPT, seal_handle);
+    ret = RC4_INIT(&sealing_key, NTLM_CIPHER_ENCRYPT, seal_handle);
+    safezero(skbuf, sizeof(skbuf));
+    return ret;
 }
 
 
@@ -616,9 +630,13 @@ static int ntlm_seal_regen(struct ntlm_signseal_handle *h)
     result.length = 16;
 
     ret = MD5_HASH(&payload, &result);
-    if (ret) return ret;
+    if (ret) goto done;
 
     ret = RC4_INIT(&result, NTLM_CIPHER_ENCRYPT, &h->seal_handle);
+
+done:
+    safezero(inbuf, sizeof(inbuf));
+    safezero(outbuf, sizeof(outbuf));
     return ret;
 }
 

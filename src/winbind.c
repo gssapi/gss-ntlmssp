@@ -322,6 +322,9 @@ uint32_t winbind_cli_auth(void *ectx, char *user, char *domain,
     ret = 0;
 
 done:
+    if (sesskey_blob) {
+        safezero(sesskey_blob->blob.data, sesskey_blob->blob.length);
+    }
     wbcFreeMemory(params.blobs);
     wbcFreeMemory(result);
     return ret;
@@ -459,6 +462,8 @@ uint32_t winbind_srv_auth(void *ectx, char *user, char *domain,
     memcpy(lm_session_key->data, wbc_info->lm_session_key, 8);
     res = format_sids_as_name_attribute(wbc_info, auth_attrs);
 
+    safezero(wbc_info->user_session_key, sizeof(wbc_info->user_session_key));
+    safezero(wbc_info->lm_session_key, sizeof(wbc_info->lm_session_key));
     wbcFreeMemory(wbc_info);
     return res;
 }
