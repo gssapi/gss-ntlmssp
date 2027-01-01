@@ -3413,6 +3413,37 @@ done:
     return ret;
 }
 
+/* The type of a credential follows the version in an exported token, a type
+ * the importer does not know must not turn into an empty credential */
+int test_import_cred_bad_type(void)
+{
+    struct gssntlm_cred anon = { .type = GSSNTLM_CRED_ANON };
+    gss_cred_id_t cred = GSS_C_NO_CREDENTIAL;
+    gss_buffer_desc token = GSS_C_EMPTY_BUFFER;
+    uint16_t type = htole16(0xff);
+    uint32_t retmin, retmaj;
+    int ret = EINVAL;
+
+    retmaj = gssntlm_export_cred(&retmin, (gss_cred_id_t)&anon, &token);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+
+    retmaj = gssntlm_import_cred(&retmin, &token, &cred);
+    if (retmaj != GSS_S_COMPLETE) goto done;
+    gssntlm_release_cred(&retmin, &cred);
+
+    memcpy((uint8_t *)token.value + sizeof(uint16_t), &type, sizeof(type));
+    retmaj = gssntlm_import_cred(&retmin, &token, &cred);
+    if (retmaj != GSS_S_DEFECTIVE_TOKEN) {
+        fprintf(stderr, "Unknown credential type accepted\n");
+        goto done;
+    }
+    ret = 0;
+done:
+    gss_release_buffer(&retmin, &token);
+    gssntlm_release_cred(&retmin, &cred);
+    return ret;
+}
+
 int test_gssapi_conf_only_mic(void)
 {
     gss_ctx_id_t cli_ctx = GSS_C_NO_CONTEXT;
@@ -5968,6 +5999,11 @@ int main(int argc, const char *argv[])
 
     fprintf(stderr, "Test missing channel bindings rejected by acceptor\n");
     ret = test_gssapi_srv_cb_required();
+    fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
+    if (ret) gret++;
+
+    fprintf(stderr, "Test unknown type in exported credential rejected\n");
+    ret = test_import_cred_bad_type();
     fprintf(stderr, "Test: %s\n", (ret ? "FAIL":"SUCCESS"));
     if (ret) gret++;
 
