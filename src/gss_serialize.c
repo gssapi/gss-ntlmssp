@@ -592,6 +592,11 @@ static uint32_t import_attrs(uint32_t *minor_status,
                                     (uint8_t **)&a[i].attr_name,
                                     NULL, true, &name, true);
         if (retmaj != GSS_S_COMPLETE) goto done;
+        /* an attribute without a name terminates the array */
+        if (a[i].attr_name == NULL) {
+            set_GSSERRS(ERR_BADARG, GSS_S_DEFECTIVE_TOKEN);
+            goto done;
+        }
         retmaj = import_data_buffer(&retmin, state,
                                     (uint8_t **)&a[i].attr_value.value,
                                     &a[i].attr_value.length,
@@ -616,8 +621,11 @@ static uint32_t import_name(uint32_t *minor_status,
 
     switch (name->type) {
     case EXP_NAME_NONE:
+        /* a name that is not set has no attributes, and the release
+         * functions would not free them */
         memset(imp_name, 0, sizeof(struct gssntlm_name));
-        break;
+        set_GSSERRS(0, GSS_S_COMPLETE);
+        goto done;
 
     case EXP_NAME_ANON:
         memset(imp_name, 0, sizeof(struct gssntlm_name));
@@ -666,7 +674,7 @@ static uint32_t import_name(uint32_t *minor_status,
 
     default:
         set_GSSERRS(ERR_BADARG, GSS_S_DEFECTIVE_TOKEN);
-        break;
+        goto done;
     }
 
     retmaj = import_attrs(minor_status, state, &name->attrs, &imp_name->attrs);
@@ -1173,7 +1181,7 @@ uint32_t gssntlm_import_cred(uint32_t *minor_status,
         break;
     default:
         set_GSSERRS(ERR_BADARG, GSS_S_DEFECTIVE_TOKEN);
-        break;
+        goto done;
     }
 
     set_GSSERRS(0, GSS_S_COMPLETE);
