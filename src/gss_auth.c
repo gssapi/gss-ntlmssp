@@ -15,6 +15,8 @@ uint32_t gssntlm_cli_auth(uint32_t *minor_status,
     struct ntlm_buffer nt_chal_resp = { 0 };
     struct ntlm_buffer lm_chal_resp = { 0 };
     struct ntlm_buffer client_target_info = { 0 };
+    struct ntlm_key ntlmv2_key = { .length = 16 };
+    struct ntlm_key session_base_key = { .length = 16 };
     struct ntlm_key key_exchange_key = { .length = 16 };
     struct ntlm_key encrypted_random_session_key = { .length = 16 };
     struct ntlm_buffer enc_sess_key = { 0 };
@@ -58,7 +60,6 @@ uint32_t gssntlm_cli_auth(uint32_t *minor_status,
             /* ### NTLMv2 ### */
             uint8_t client_chal[8];
             struct ntlm_buffer cli_chal = { client_chal, 8 };
-            struct ntlm_key ntlmv2_key = { .length = 16 };
             struct ntlm_buffer nt_proof = { 0 };
             struct ntlm_buffer cb = { 0 };
             uint64_t srv_time = 0;
@@ -170,7 +171,6 @@ uint32_t gssntlm_cli_auth(uint32_t *minor_status,
             /* ### NTLMv1 ### */
             uint8_t client_chal[8];
             struct ntlm_buffer cli_chal = { client_chal, 8 };
-            struct ntlm_key session_base_key = { .length = 16 };
             bool NoLMResponseNTLMv1 = !gssntlm_sec_lm_ok(ctx);
             bool ext_sec;
 
@@ -303,6 +303,9 @@ uint32_t gssntlm_cli_auth(uint32_t *minor_status,
     }
 
 done:
+    safezero(ntlmv2_key.data, sizeof(ntlmv2_key.data));
+    safezero(session_base_key.data, sizeof(session_base_key.data));
+    safezero(key_exchange_key.data, sizeof(key_exchange_key.data));
     ntlm_free_buffer_data(&client_target_info);
     ntlm_free_buffer_data(&nt_chal_resp);
     ntlm_free_buffer_data(&lm_chal_resp);
@@ -529,5 +532,8 @@ uint32_t gssntlm_srv_auth(uint32_t *minor_status,
     set_GSSERRS(0, GSS_S_COMPLETE);
 
 done:
+    safezero(session_base_key.data, sizeof(session_base_key.data));
+    safezero(ntlmv2_key.data, sizeof(ntlmv2_key.data));
+    safezero(lm_session_key.data, sizeof(lm_session_key.data));
     return GSSERR();
 }
